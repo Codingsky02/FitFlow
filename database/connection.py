@@ -1,7 +1,14 @@
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
-from config.settings import DB_URL
+from sqlalchemy.orm import sessionmaker
+
+from config.settings import DB_URL, BASE_DIR
+
+
+# ============================================================
+# DATABASE CONFIGURATION
+# ============================================================
 
 if not DB_URL:
     raise ValueError("DB_URL is missing. Check your .env file.")
@@ -18,18 +25,57 @@ if "ssl_mode" in url.query:
     query.pop("ssl_mode")
     url = url.set(query=query)
 
+
+# ============================================================
+# SSL CERTIFICATE
+# ============================================================
+
+SSL_CERT = BASE_DIR / "isrgrootx1.pem"
+
+if not SSL_CERT.exists():
+    raise FileNotFoundError(
+        f"SSL certificate not found: {SSL_CERT}"
+    )
+
+
+# ============================================================
+# DATABASE ENGINE
+# ============================================================
+
 engine = create_engine(
     url,
     pool_pre_ping=True,
     connect_args={
         "connect_timeout": 10,
-        "ssl": {},
+        "ssl_ca": str(SSL_CERT),
+        "ssl_verify_cert": True,
+        "ssl_verify_identity": True,
     },
 )
 
 
+# ============================================================
+# SESSION FACTORY
+# ============================================================
+
+SessionLocal = sessionmaker(
+    bind=engine,
+    autoflush=False,
+    expire_on_commit=False,
+)
+
+
+# ============================================================
+# CONNECTION TEST
+# ============================================================
+
 def test_connection():
     with engine.connect() as connection:
         result = connection.execute(text("SELECT 1"))
+
         print("TiDB connection successful!")
         print("Test result:", result.scalar())
+
+
+if __name__ == "__main__":
+    test_connection()
