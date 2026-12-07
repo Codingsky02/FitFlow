@@ -251,3 +251,4 @@ def get_daily_attendance_count(attendance_date):
         )
 
         return session.scalar(statement) or 0
+    
