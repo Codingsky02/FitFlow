@@ -103,6 +103,7 @@ QPushButton#PrimaryButton:hover {
 
 QLineEdit, QComboBox, QDateEdit, QPlainTextEdit {
     background-color: white;
+    color: #202938;
     border: 1px solid #dce1ea;
     border-radius: 6px;
     padding: 8px;
@@ -110,6 +111,7 @@ QLineEdit, QComboBox, QDateEdit, QPlainTextEdit {
 
 QTableWidget {
     background-color: white;
+    color: #202938;
     border: 1px solid #e7eaf0;
     border-radius: 8px;
     gridline-color: #edf0f5;
@@ -119,8 +121,99 @@ QTableWidget {
 
 QHeaderView::section {
     background-color: #f0f3f8;
+    color: #334155;
     padding: 10px;
     border: none;
     font-weight: bold;
+}
+
+/* Message Boxes */
+QMessageBox {
+    background-color: #FFFFFF;
+}
+
+QMessageBox QLabel {
+    color: #334155;
+    font-size: 14px;
+    padding: 8px;
+}
+
+QMessageBox QPushButton {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 22px;
+    min-width: 65px;
+    font-weight: bold;
+}
+
+QMessageBox QPushButton:hover {
+    background-color: #1D4ED8;
+}
+
+
+/* Add/Edit Dialogs */
+QDialog {
+    background-color: #FFFFFF;
+}
+
+QDialog QLabel {
+    color: #334155;
+    font-size: 13px;
+}
+
+QDialog QLineEdit,
+QDialog QComboBox,
+QDialog QDateEdit,
+QDialog QPlainTextEdit {
+    background-color: #F8FAFC;
+    color: #202938;
+    border: 1px solid #CBD5E1;
+    border-radius: 7px;
+    padding: 9px;
+    selection-background-color: #BFDBFE;
+    selection-color: #172033;
+}
+
+QDialog QLineEdit:focus,
+QDialog QComboBox:focus,
+QDialog QDateEdit:focus,
+QDialog QPlainTextEdit:focus {
+    border: 1px solid #2563EB;
+    background-color: #FFFFFF;
+}
+
+QDialog QCheckBox {
+    color: #334155;
+    spacing: 8px;
+}
+
+QDialog QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+}
+
+QDialogButtonBox QPushButton {
+    background-color: #E8EDF7;
+    color: #334155;
+    border: none;
+    border-radius: 7px;
+    padding: 9px 20px;
+    min-width: 75px;
+    font-weight: bold;
+}
+
+QDialogButtonBox QPushButton:hover {
+    background-color: #DCE7FF;
+}
+
+QDialogButtonBox QPushButton[text="Save"] {
+    background-color: #2563EB;
+    color: #FFFFFF;
+}
+
+QDialogButtonBox QPushButton[text="Save"]:hover {
+    background-color: #1D4ED8;
 }
 """
