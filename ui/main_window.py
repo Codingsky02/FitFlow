@@ -76,6 +76,9 @@ class MainWindow(QMainWindow):
             ExpensesPage(),
             SettingsPage(),
         ]
+        self.page_widgets[0].set_navigation_callback(
+            self.navigate_to
+        )
 
         self.navigation_buttons = []
 
