@@ -1,4 +1,4 @@
-from ai import generate_response
+from ai.ai import generate_response
 
 print(
     generate_response(

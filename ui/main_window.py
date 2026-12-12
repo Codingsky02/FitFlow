@@ -22,9 +22,11 @@ from ui.pages.attendance_page import AttendancePage
 from ui.pages.personal_training_page import PersonalTrainingPage
 from ui.pages.expenses_page import ExpensesPage
 from ui.pages.settings_page import SettingsPage
+from ui.pages.ai_copilot_page import AICopilotPage
 
 
 class MainWindow(QMainWindow):
+
     def __init__(self):
         super().__init__()
 
@@ -37,13 +39,17 @@ class MainWindow(QMainWindow):
         self.setup_ui()
 
     def setup_ui(self):
+
         central_widget = QWidget()
         root_layout = QHBoxLayout(central_widget)
 
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # Sidebar
+        # ====================================================
+        # SIDEBAR
+        # ====================================================
+
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
         sidebar.setFixedWidth(230)
@@ -62,20 +68,26 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(subtitle)
         sidebar_layout.addSpacing(25)
 
-        # Pages
+        # ====================================================
+        # PAGES
+        # ====================================================
+
         self.pages = QStackedWidget()
 
         self.page_widgets = [
-            DashboardPage(),
-            MembersPage(),
-            TrainersPage(),
-            MembershipsPage(),
-            PaymentsPage(),
-            AttendancePage(),
-            PersonalTrainingPage(),
-            ExpensesPage(),
-            SettingsPage(),
+            DashboardPage(),          # 0
+            MembersPage(),            # 1
+            TrainersPage(),           # 2
+            MembershipsPage(),        # 3
+            PaymentsPage(),           # 4
+            AttendancePage(),         # 5
+            PersonalTrainingPage(),   # 6
+            ExpensesPage(),           # 7
+            SettingsPage(),           # 8
+            AICopilotPage(),           # 9
         ]
+
+        # Dashboard navigation callback
         self.page_widgets[0].set_navigation_callback(
             self.navigate_to
         )
@@ -92,16 +104,26 @@ class MainWindow(QMainWindow):
             "Personal Training",
             "Expenses",
             "Settings",
+            "AI Copilot",
         ]
 
+        # Add pages to stacked widget
         for page in self.page_widgets:
             self.pages.addWidget(page)
 
+        # ====================================================
+        # NAVIGATION BUTTONS
+        # ====================================================
+
         for index, name in enumerate(navigation_names):
+
             button = QPushButton(name)
             button.setObjectName("NavButton")
             button.setCheckable(True)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
+
+            button.setCursor(
+                Qt.CursorShape.PointingHandCursor
+            )
 
             button.clicked.connect(
                 lambda checked=False, i=index:
@@ -113,11 +135,21 @@ class MainWindow(QMainWindow):
 
         sidebar_layout.addStretch()
 
+        # ====================================================
+        # FOOTER
+        # ====================================================
+
         footer = QLabel("FitFlow Desktop v1.0")
+
         footer.setStyleSheet(
             "color: #8996aa; padding: 12px;"
         )
+
         sidebar_layout.addWidget(footer)
+
+        # ====================================================
+        # ROOT LAYOUT
+        # ====================================================
 
         root_layout.addWidget(sidebar)
         root_layout.addWidget(self.pages, 1)
@@ -126,7 +158,15 @@ class MainWindow(QMainWindow):
 
         self.navigate_to(0)
 
+    # ========================================================
+    # NAVIGATION
+    # ========================================================
+
     def navigate_to(self, index):
+
+        if not 0 <= index < len(self.page_widgets):
+            return
+
         self.pages.setCurrentIndex(index)
 
         for button_index, button in enumerate(
