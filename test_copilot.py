@@ -1,14 +1,18 @@
-
 from ai.copilot_service import ask_fitflow
 
-if __name__ == "__main__":
+history = []
 
-    question = input("Ask FitFlow AI: ")
+question1 = "How much revenue did my gym make this month?"
+answer1 = ask_fitflow(question1, history)
 
-    try:
-        answer = ask_fitflow(question)
-        print("\nFitFlow AI:")
-        print(answer)
+print("AI:", answer1)
 
-    except Exception as error:
-        print("\nAI Error:", error)
+history.extend([
+    {"role": "user", "text": question1},
+    {"role": "model", "text": answer1}
+])
+
+question2 = "What about expenses?"
+answer2 = ask_fitflow(question2, history)
+
+print("AI:", answer2)
