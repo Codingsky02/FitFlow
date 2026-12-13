@@ -1,8 +1,6 @@
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
-    QHBoxLayout,
     QGridLayout,
     QLabel,
     QPushButton,
@@ -15,6 +13,10 @@ from PySide6.QtWidgets import (
 
 from config.settings import APP_NAME, DEBUG
 from database.connection import test_connection
+from services.settings_service import (
+    get_gym_settings,
+    save_gym_settings,
+)
 
 
 class SettingsPage(QWidget):
@@ -101,7 +103,7 @@ class SettingsPage(QWidget):
             font-weight: bold;
             border-bottom: 2px solid #315efb;
         }
-    """)
+        """)
 
         self._build_ui()
         self._load_profile()
@@ -155,6 +157,9 @@ class SettingsPage(QWidget):
         self.gym_name = QLineEdit()
         self.gym_name.setPlaceholderText("Enter gym name")
 
+        self.owner_name = QLineEdit()
+        self.owner_name.setPlaceholderText("Enter owner or manager name")
+
         self.gym_phone = QLineEdit()
         self.gym_phone.setPlaceholderText("Enter phone number")
 
@@ -165,60 +170,109 @@ class SettingsPage(QWidget):
         self.gym_address.setPlaceholderText("Enter gym address")
         self.gym_address.setMaximumHeight(90)
 
+        self.currency = QLineEdit()
+        self.currency.setPlaceholderText("INR")
+
+        self.timezone = QLineEdit()
+        self.timezone.setPlaceholderText("Asia/Kolkata")
+
         form.addWidget(title, 0, 0, 1, 2)
 
         form.addWidget(QLabel("Gym Name"), 1, 0)
         form.addWidget(self.gym_name, 1, 1)
 
-        form.addWidget(QLabel("Phone"), 2, 0)
-        form.addWidget(self.gym_phone, 2, 1)
+        form.addWidget(QLabel("Owner / Manager"), 2, 0)
+        form.addWidget(self.owner_name, 2, 1)
 
-        form.addWidget(QLabel("Email"), 3, 0)
-        form.addWidget(self.gym_email, 3, 1)
+        form.addWidget(QLabel("Phone"), 3, 0)
+        form.addWidget(self.gym_phone, 3, 1)
 
-        form.addWidget(QLabel("Address"), 4, 0)
-        form.addWidget(self.gym_address, 4, 1)
+        form.addWidget(QLabel("Email"), 4, 0)
+        form.addWidget(self.gym_email, 4, 1)
+
+        form.addWidget(QLabel("Address"), 5, 0)
+        form.addWidget(self.gym_address, 5, 1)
+
+        form.addWidget(QLabel("Currency"), 6, 0)
+        form.addWidget(self.currency, 6, 1)
+
+        form.addWidget(QLabel("Timezone"), 7, 0)
+        form.addWidget(self.timezone, 7, 1)
 
         layout.addWidget(card)
 
-        info = QLabel(
-            "Note: Profile details are currently temporary. "
-            "They will not persist after restarting the application."
-        )
+        info = QLabel("Your gym profile is saved permanently in the database.")
         info.setWordWrap(True)
-        info.setStyleSheet("color: #a16b18;")
+        info.setStyleSheet("color: #16834a;")
 
         layout.addWidget(info)
 
-        save_button = QPushButton("Save Profile for This Session")
-        save_button.setObjectName("primaryButton")
-        save_button.clicked.connect(self.save_profile)
+        self.save_button = QPushButton("Save Gym Profile")
+        self.save_button.setObjectName("primaryButton")
+        self.save_button.clicked.connect(self.save_profile)
 
-        layout.addWidget(save_button)
+        layout.addWidget(self.save_button)
         layout.addStretch()
 
         self.tabs.addTab(page, "Gym Profile")
 
     def _load_profile(self):
-        self.gym_name.setText("FitFlow Gym")
+        try:
+            settings = get_gym_settings()
+
+            self.gym_name.setText(settings["gym_name"])
+            self.owner_name.setText(settings["owner_name"])
+            self.gym_phone.setText(settings["phone"])
+            self.gym_email.setText(settings["email"])
+            self.gym_address.setPlainText(settings["address"])
+            self.currency.setText(settings["currency"])
+            self.timezone.setText(settings["timezone"])
+
+        except Exception as error:
+            QMessageBox.warning(
+                self,
+                "Settings Error",
+                f"Could not load gym settings:\n{error}",
+            )
 
     def save_profile(self):
-        if not self.gym_name.text().strip():
-            QMessageBox.warning(self, "Validation Error", "Gym name cannot be empty.")
-            return
+        self.save_button.setEnabled(False)
+        self.save_button.setText("Saving...")
 
-        if len(self.gym_name.text().strip()) > 150:
-            QMessageBox.warning(
-                self, "Validation Error", "Gym name cannot exceed 150 characters."
+        try:
+            save_gym_settings(
+                gym_name=self.gym_name.text(),
+                owner_name=self.owner_name.text(),
+                phone=self.gym_phone.text(),
+                email=self.gym_email.text(),
+                address=self.gym_address.toPlainText(),
+                currency=self.currency.text(),
+                timezone=self.timezone.text(),
             )
-            return
 
-        QMessageBox.information(
-            self,
-            "Profile Updated",
-            "Profile updated for this session. "
-            "Permanent saving is not configured yet.",
-        )
+            QMessageBox.information(
+                self,
+                "Settings Saved",
+                "Gym profile has been saved successfully.",
+            )
+
+        except ValueError as error:
+            QMessageBox.warning(
+                self,
+                "Validation Error",
+                str(error),
+            )
+
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Save Error",
+                f"Could not save gym settings:\n{error}",
+            )
+
+        finally:
+            self.save_button.setEnabled(True)
+            self.save_button.setText("Save Gym Profile")
 
     # ========================================================
     # DATABASE
@@ -264,7 +318,6 @@ class SettingsPage(QWidget):
         self.database_status.setText("Testing connection...")
 
         try:
-            # Existing function prints its result to the terminal.
             test_connection()
 
             self.database_status.setText("Connection successful")
@@ -273,7 +326,9 @@ class SettingsPage(QWidget):
             )
 
             QMessageBox.information(
-                self, "Database Connected", "FitFlow successfully connected to TiDB."
+                self,
+                "Database Connected",
+                "FitFlow successfully connected to TiDB.",
             )
 
         except Exception as error:
@@ -283,7 +338,9 @@ class SettingsPage(QWidget):
             )
 
             QMessageBox.critical(
-                self, "Database Error", f"Could not connect to TiDB:\n{error}"
+                self,
+                "Database Error",
+                f"Could not connect to TiDB:\n{error}",
             )
 
         finally:
