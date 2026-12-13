@@ -1115,64 +1115,17 @@ class DashboardPage(QWidget):
     # ========================================================
 
     def load_dashboard_data(self):
-
         self.refresh_button.setEnabled(False)
         self.refresh_button.setText("Loading...")
 
-        def run_test(label, function):
-            start = time.perf_counter()
-            print(f"[DASHBOARD] Starting: {label}")
-
-            result = function()
-
-            elapsed = time.perf_counter() - start
-            print(f"[DASHBOARD] Completed: {label} ({elapsed:.2f}s)")
-
-            return result
-
         try:
-            members = run_test(
-                "Active members",
-                lambda: get_all_members(
-                    active_only=True,
-                    limit=100000,
-                    offset=0,
-                ),
-            )
+            members = get_all_members(active_only=True, limit=100000, offset=0)
+            trainers = get_all_trainers(active_only=True, limit=100000, offset=0)
+            memberships = get_all_memberships(status="active", limit=100000, offset=0)
 
-            trainers = run_test(
-                "Active trainers",
-                lambda: get_all_trainers(
-                    active_only=True,
-                    limit=100000,
-                    offset=0,
-                ),
-            )
-
-            memberships = run_test(
-                "Active memberships",
-                lambda: get_all_memberships(
-                    status="active",
-                    limit=100000,
-                    offset=0,
-                ),
-            )
-
-            today_attendance = run_test(
-                "Today's attendance",
-                lambda: get_daily_attendance_count(date.today()),
-            )
-
-            revenue = run_test(
-                "Total revenue",
-                get_total_received,
-            ) or Decimal("0.00")
-
-            expenses = run_test(
-                "Total expenses",
-                get_total_expenses,
-            ) or Decimal("0.00")
-
+            today_attendance = get_daily_attendance_count(date.today())
+            revenue = get_total_received() or Decimal("0.00")
+            expenses = get_total_expenses() or Decimal("0.00")
             profit = revenue - expenses
 
             self.member_value.setText(str(len(members)))
@@ -1184,28 +1137,14 @@ class DashboardPage(QWidget):
             self.expense_value.setText(f"₹{expenses:,.2f}")
             self.profit_value.setText(f"₹{profit:,.2f}")
 
-            run_test(
-                "Gym health score",
-                self.load_gym_health_score,
-            )
-
-            run_test(
-                "Monthly financial data",
-                self.load_monthly_financial_data,
-            )
-
-            run_test(
-                "Revenue expense chart",
-                self.load_revenue_expense_chart,
-            )
+            self.load_gym_health_score()
+            self.load_monthly_financial_data()
+            self.load_revenue_expense_chart()
 
             self.info_label.setText("Dashboard data loaded successfully from TiDB.")
-
             self.last_updated_label.setText(
                 "Last updated: " + datetime.now().strftime("%d %b %Y, %I:%M:%S %p")
             )
-
-            print("[DASHBOARD] ALL TASKS COMPLETED")
 
         except Exception as error:
             import traceback
@@ -1213,7 +1152,6 @@ class DashboardPage(QWidget):
             traceback.print_exc()
 
             self.info_label.setText("Unable to load dashboard data.")
-
             QMessageBox.critical(
                 self,
                 "Dashboard Error",
