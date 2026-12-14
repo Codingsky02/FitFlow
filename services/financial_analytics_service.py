@@ -1,4 +1,3 @@
-
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -86,11 +85,13 @@ def get_last_six_months_financial_data():
             month,
         )
 
-        results.append({
-            "label": date(year, month, 1).strftime("%b %Y"),
-            "revenue": float(summary["revenue"]),
-            "expenses": float(summary["expenses"]),
-        })
+        results.append(
+            {
+                "label": date(year, month, 1).strftime("%b %Y"),
+                "revenue": float(summary["revenue"]),
+                "expenses": float(summary["expenses"]),
+            }
+        )
 
     return results
 
@@ -137,6 +138,62 @@ def get_monthly_expense_breakdown(year, month):
             {
                 "category": row.category,
                 "amount": float(row.total),
+            }
+            for row in rows
+        ]
+
+
+def get_financial_summary():
+
+    with SessionLocal() as session:
+
+        revenue_query = select(
+            func.coalesce(
+                func.sum(Payment.amount),
+                Decimal("0.00"),
+            )
+        ).where(Payment.payment_status == "completed")
+
+        expense_query = select(
+            func.coalesce(
+                func.sum(Expense.amount),
+                Decimal("0.00"),
+            )
+        )
+
+        revenue = Decimal(str(session.scalar(revenue_query) or 0))
+
+        expenses = Decimal(str(session.scalar(expense_query) or 0))
+
+        return {
+            "total_revenue": revenue,
+            "total_expenses": expenses,
+            "net_profit": revenue - expenses,
+        }
+
+
+def get_payment_method_breakdown():
+
+    with SessionLocal() as session:
+
+        statement = (
+            select(
+                Payment.payment_method,
+                func.count(Payment.id).label("transaction_count"),
+                func.sum(Payment.amount).label("total_amount"),
+            )
+            .where(Payment.payment_status == "completed")
+            .group_by(Payment.payment_method)
+            .order_by(func.sum(Payment.amount).desc())
+        )
+
+        rows = session.execute(statement).all()
+
+        return [
+            {
+                "payment_method": row.payment_method,
+                "transaction_count": row.transaction_count,
+                "total_amount": Decimal(str(row.total_amount)),
             }
             for row in rows
         ]
