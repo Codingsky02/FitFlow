@@ -183,7 +183,7 @@ class MainWindow(QMainWindow):
 
         from ui.pages.members_page import MembersPage
 
-        return MembersPage()
+        return MembersPage(self.api_client)
 
     def create_trainers_page(self):
 
