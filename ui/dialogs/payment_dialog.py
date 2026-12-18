@@ -13,19 +13,19 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-from services.member_service import get_all_members
-from services.membership_service import get_member_memberships
-from services.payment_service import create_payment
+from ui.dialogs import payment_dialog as _payment_dialog_module
 
 
 class PaymentDialog(QDialog):
-    def __init__(self, parent=None):
+
+    def __init__(self, api_client, parent=None):
         super().__init__(parent)
+
+        self.api_client = api_client
+        self.members = []
 
         self.setWindowTitle("Record Payment")
         self.setMinimumWidth(450)
-
-        self.members = []
 
         self._build_ui()
         self._load_members()
@@ -81,7 +81,9 @@ class PaymentDialog(QDialog):
         self.method_combo.addItem("Cash", "cash")
         self.method_combo.addItem("UPI", "upi")
         self.method_combo.addItem("Card", "card")
-        self.method_combo.addItem("Bank Transfer", "bank_transfer")
+        self.method_combo.addItem(
+            "Bank Transfer", "bank_transfer"
+        )
         self.method_combo.addItem("Online", "online")
 
         self.status_combo = QComboBox()
@@ -126,27 +128,46 @@ class PaymentDialog(QDialog):
 
     def _load_members(self):
         try:
-            self.members = get_all_members(active_only=True)
+            self.members = self.api_client.get(
+                "/members/",
+                params={
+                    "active_only": True,
+                    "limit": 200,
+                    "offset": 0,
+                },
+            ) or []
+
+            self.member_combo.blockSignals(True)
+            self.member_combo.clear()
 
             for member in self.members:
                 self.member_combo.addItem(
-                    f"{member.full_name} (ID: {member.id})",
-                    member.id
+                    f"{member['full_name']} (ID: {member['id']})",
+                    member["id"],
                 )
 
+            self.member_combo.blockSignals(False)
+
             if not self.members:
-                self.member_combo.addItem("No active members available")
+                self.member_combo.addItem(
+                    "No active members available"
+                )
+                self.member_combo.setEnabled(False)
+                self.membership_combo.setEnabled(False)
+                return
 
             self._load_memberships()
 
         except Exception as error:
+            self.member_combo.blockSignals(False)
             QMessageBox.critical(
                 self,
                 "Loading Error",
-                f"Could not load members:\n{error}"
+                f"Could not load members:\n{error}",
             )
+            self.reject()
 
-    def _load_memberships(self):
+    def _load_memberships(self, *args):
         self.membership_combo.clear()
 
         member_id = self.member_combo.currentData()
@@ -158,14 +179,16 @@ class PaymentDialog(QDialog):
             return
 
         try:
-            memberships = get_member_memberships(member_id)
+            memberships = self.api_client.get(
+                f"/memberships/member/{member_id}"
+            ) or []
 
             for membership in memberships:
                 self.membership_combo.addItem(
-                    f"Membership #{membership.id} | "
-                    f"₹{membership.final_price} | "
-                    f"{membership.status.title()}",
-                    membership.id
+                    f"Membership #{membership['id']} | "
+                    f"₹{membership['final_price']} | "
+                    f"{membership['status'].title()}",
+                    membership["id"],
                 )
 
             if not memberships:
@@ -177,7 +200,7 @@ class PaymentDialog(QDialog):
             QMessageBox.critical(
                 self,
                 "Loading Error",
-                f"Could not load memberships:\n{error}"
+                f"Could not load memberships:\n{error}",
             )
 
     def _save_payment(self):
@@ -188,7 +211,7 @@ class PaymentDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Missing Information",
-                "Select a member and membership."
+                "Select a member and membership.",
             )
             return
 
@@ -201,29 +224,41 @@ class PaymentDialog(QDialog):
                     "Amount must be greater than zero."
                 )
 
-        except (InvalidOperation, ValueError):
+            if amount.as_tuple().exponent < -2:
+                raise ValueError(
+                    "Amount can have at most 2 decimal places."
+                )
+
+        except (InvalidOperation, ValueError) as error:
             QMessageBox.warning(
                 self,
                 "Invalid Amount",
-                "Enter a valid positive payment amount."
+                str(error) or "Enter a valid positive payment amount.",
             )
             return
 
+        payload = {
+            "member_id": member_id,
+            "membership_id": membership_id,
+            "amount": str(amount),
+            "payment_method": self.method_combo.currentData(),
+            "payment_status": self.status_combo.currentData(),
+            "transaction_reference": (
+                self.reference_input.text().strip() or None
+            ),
+            "notes": self.notes_input.toPlainText().strip() or None,
+        }
+
         try:
-            payment = create_payment(
-                member_id=member_id,
-                membership_id=membership_id,
-                amount=amount,
-                payment_method=self.method_combo.currentData(),
-                payment_status=self.status_combo.currentData(),
-                transaction_reference=self.reference_input.text(),
-                notes=self.notes_input.toPlainText(),
+            payment = self.api_client.post(
+                "/payments/",
+                json=payload,
             )
 
             QMessageBox.information(
                 self,
                 "Payment Recorded",
-                f"Payment #{payment.id} recorded successfully."
+                f"Payment #{payment['id']} recorded successfully.",
             )
 
             self.accept()
@@ -232,5 +267,5 @@ class PaymentDialog(QDialog):
             QMessageBox.critical(
                 self,
                 "Payment Failed",
-                f"Could not record payment:\n{error}"
+                f"Could not record payment:\n{error}",
             )

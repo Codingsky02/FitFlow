@@ -1,3 +1,4 @@
+from decimal import Decimal
 
 from PySide6.QtWidgets import (
     QWidget,
@@ -16,13 +17,6 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from services.membership_service import (
-    get_all_memberships,
-    update_membership_status,
-)
-from services.member_service import get_member_by_id
-from services.plan_service import get_plan_by_id
-
 from ui.dialogs.membership_dialog import MembershipDialog
 
 
@@ -36,9 +30,10 @@ class MembershipsPage(QWidget):
         "cancelled",
     ]
 
-    def __init__(self):
+    def __init__(self, api_client):
         super().__init__()
 
+        self.api_client = api_client
         self.membership_rows = []
 
         self._build_ui()
@@ -49,9 +44,7 @@ class MembershipsPage(QWidget):
         main_layout.setContentsMargins(25, 25, 25, 25)
         main_layout.setSpacing(18)
 
-        # Header
         header = QHBoxLayout()
-
         title_layout = QVBoxLayout()
 
         title = QLabel("Membership Management")
@@ -75,7 +68,6 @@ class MembershipsPage(QWidget):
 
         main_layout.addLayout(header)
 
-        # Search and filters
         filters = QHBoxLayout()
 
         self.search_input = QLineEdit()
@@ -103,7 +95,6 @@ class MembershipsPage(QWidget):
 
         main_layout.addLayout(filters)
 
-        # Table
         self.table = QTableWidget()
         self.table.setColumnCount(7)
 
@@ -129,16 +120,13 @@ class MembershipsPage(QWidget):
 
         self.table.verticalHeader().setVisible(False)
 
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(
+        self.table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
 
         self.table.setAlternatingRowColors(True)
-
         main_layout.addWidget(self.table)
 
-        # Bottom actions
         actions = QHBoxLayout()
 
         self.status_button = QPushButton("Update Selected Status")
@@ -154,34 +142,65 @@ class MembershipsPage(QWidget):
 
         main_layout.addLayout(actions)
 
-    def load_memberships(self):
+    def load_memberships(self, *args):
         try:
             status = self.status_filter.currentData()
 
-            memberships = get_all_memberships(
-                status=status,
-                limit=500,
-                offset=0,
-            )
+            params = {
+                "limit": 200,
+                "offset": 0,
+            }
+
+            if status:
+                params["status"] = status
+
+            memberships = self.api_client.get(
+                "/memberships/",
+                params=params,
+            ) or []
+
+            # Fetch related names through APIs.
+            members = self.api_client.get(
+                "/members/",
+                params={
+                    "active_only": False,
+                    "limit": 200,
+                    "offset": 0,
+                },
+            ) or []
+
+            plans = self.api_client.get(
+                "/plans/",
+                params={
+                    "active_only": False,
+                    "limit": 200,
+                    "offset": 0,
+                },
+            ) or []
+
+            member_names = {
+                member["id"]: member["full_name"]
+                for member in members
+            }
+
+            plan_names = {
+                plan["id"]: plan["name"]
+                for plan in plans
+            }
 
             self.membership_rows = []
 
             for membership in memberships:
-                member = get_member_by_id(membership.member_id)
-                plan = get_plan_by_id(membership.plan_id)
-
-                member_name = (
-                    member.full_name if member else "Unknown Member"
-                )
-
-                plan_name = (
-                    plan.name if plan else "Unknown Plan"
-                )
-
                 self.membership_rows.append({
                     "membership": membership,
-                    "member_name": member_name,
-                    "plan_name": plan_name,
+                    "member_name": member_names.get(
+                        membership["member_id"],
+                        "Unknown Member",
+                    ),
+                    "plan_name": plan_names.get(
+                        membership["plan_id"],
+                        "Unknown Plan",
+                    ),
                 })
 
             self._populate_table()
@@ -189,9 +208,23 @@ class MembershipsPage(QWidget):
         except Exception as error:
             QMessageBox.critical(
                 self,
-                "Loading Error",
-                f"Could not load memberships:\n{error}"
+                "API Loading Error",
+                f"Could not load memberships:\n{error}",
             )
+
+    @staticmethod
+    def format_date(value):
+        from datetime import date
+
+        if isinstance(value, date):
+            return value.strftime("%d %b %Y")
+
+        try:
+            return date.fromisoformat(str(value)).strftime(
+                "%d %b %Y"
+            )
+        except (ValueError, TypeError):
+            return str(value)
 
     def _populate_table(self):
         self.table.setRowCount(0)
@@ -202,33 +235,34 @@ class MembershipsPage(QWidget):
             row = self.table.rowCount()
             self.table.insertRow(row)
 
+            final_price = Decimal(
+                str(membership["final_price"])
+            )
+
             values = [
-                str(membership.id),
+                str(membership["id"]),
                 row_data["member_name"],
                 row_data["plan_name"],
-                membership.start_date.strftime("%d %b %Y"),
-                membership.end_date.strftime("%d %b %Y"),
-                f"₹{membership.final_price}",
-                membership.status.title(),
+                self.format_date(membership["start_date"]),
+                self.format_date(membership["end_date"]),
+                f"₹{final_price:,.2f}",
+                membership["status"].title(),
             ]
 
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
+
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignVCenter
                     | Qt.AlignmentFlag.AlignLeft
                 )
-                self.table.setItem(row, column, item)
 
-        self.count_label.setText(
-            f"Memberships: {len(self.membership_rows)}"
-        )
+                self.table.setItem(row, column, item)
 
         self.apply_search()
 
     def apply_search(self):
         search_text = self.search_input.text().strip().lower()
-
         visible_count = 0
 
         for row in range(self.table.rowCount()):
@@ -246,32 +280,41 @@ class MembershipsPage(QWidget):
                 visible_count += 1
 
         self.count_label.setText(
-            f"Showing: {visible_count} / {len(self.membership_rows)}"
+            f"Showing: {visible_count} / "
+            f"{len(self.membership_rows)}"
         )
 
     def open_create_dialog(self):
-        dialog = MembershipDialog(self)
+        dialog = MembershipDialog(
+            self.api_client,
+            self,
+        )
 
         if dialog.exec():
             self.load_memberships()
 
     def update_selected_status(self):
-        selected_rows = self.table.selectionModel().selectedRows()
+        selected_rows = (
+            self.table.selectionModel().selectedRows()
+        )
 
         if not selected_rows:
             QMessageBox.warning(
                 self,
                 "No Selection",
-                "Please select a membership first."
+                "Please select a membership first.",
             )
             return
 
         row = selected_rows[0].row()
+
         membership_id = int(
             self.table.item(row, 0).text()
         )
 
-        current_status = self.table.item(row, 6).text().lower()
+        current_status = (
+            self.table.item(row, 6).text().lower()
+        )
 
         new_status, accepted = QInputDialog.getItem(
             self,
@@ -302,15 +345,15 @@ class MembershipsPage(QWidget):
             return
 
         try:
-            update_membership_status(
-                membership_id,
-                new_status,
+            self.api_client.patch(
+                f"/memberships/{membership_id}/status",
+                json={"status": new_status},
             )
 
             QMessageBox.information(
                 self,
                 "Success",
-                "Membership status updated successfully."
+                "Membership status updated successfully.",
             )
 
             self.load_memberships()
@@ -319,5 +362,5 @@ class MembershipsPage(QWidget):
             QMessageBox.critical(
                 self,
                 "Update Failed",
-                f"Could not update membership status:\n{error}"
+                f"Could not update membership status:\n{error}",
             )

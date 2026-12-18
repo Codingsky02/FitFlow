@@ -1,3 +1,4 @@
+
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -12,17 +13,14 @@ from PySide6.QtWidgets import (
 )
 
 from config.settings import APP_NAME, DEBUG
-from database.connection import test_connection
-from services.settings_service import (
-    get_gym_settings,
-    save_gym_settings,
-)
 
 
 class SettingsPage(QWidget):
 
-    def __init__(self):
+    def __init__(self, api_client):
         super().__init__()
+
+        self.api_client = api_client
 
         self.setStyleSheet("""
         QWidget {
@@ -108,10 +106,6 @@ class SettingsPage(QWidget):
         self._build_ui()
         self._load_profile()
 
-    # ========================================================
-    # MAIN UI
-    # ========================================================
-
     def _build_ui(self):
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(25, 20, 25, 20)
@@ -134,9 +128,7 @@ class SettingsPage(QWidget):
 
         main_layout.addWidget(self.tabs)
 
-    # ========================================================
     # GYM PROFILE
-    # ========================================================
 
     def _build_profile_tab(self):
         page = QWidget()
@@ -178,33 +170,27 @@ class SettingsPage(QWidget):
 
         form.addWidget(title, 0, 0, 1, 2)
 
-        form.addWidget(QLabel("Gym Name"), 1, 0)
-        form.addWidget(self.gym_name, 1, 1)
+        fields = [
+            ("Gym Name", self.gym_name),
+            ("Owner / Manager", self.owner_name),
+            ("Phone", self.gym_phone),
+            ("Email", self.gym_email),
+            ("Address", self.gym_address),
+            ("Currency", self.currency),
+            ("Timezone", self.timezone),
+        ]
 
-        form.addWidget(QLabel("Owner / Manager"), 2, 0)
-        form.addWidget(self.owner_name, 2, 1)
-
-        form.addWidget(QLabel("Phone"), 3, 0)
-        form.addWidget(self.gym_phone, 3, 1)
-
-        form.addWidget(QLabel("Email"), 4, 0)
-        form.addWidget(self.gym_email, 4, 1)
-
-        form.addWidget(QLabel("Address"), 5, 0)
-        form.addWidget(self.gym_address, 5, 1)
-
-        form.addWidget(QLabel("Currency"), 6, 0)
-        form.addWidget(self.currency, 6, 1)
-
-        form.addWidget(QLabel("Timezone"), 7, 0)
-        form.addWidget(self.timezone, 7, 1)
+        for row, (label, widget) in enumerate(fields, start=1):
+            form.addWidget(QLabel(label), row, 0)
+            form.addWidget(widget, row, 1)
 
         layout.addWidget(card)
 
-        info = QLabel("Your gym profile is saved permanently in the database.")
+        info = QLabel(
+            "Your gym profile is saved permanently in the database."
+        )
         info.setWordWrap(True)
         info.setStyleSheet("color: #16834a;")
-
         layout.addWidget(info)
 
         self.save_button = QPushButton("Save Gym Profile")
@@ -218,15 +204,17 @@ class SettingsPage(QWidget):
 
     def _load_profile(self):
         try:
-            settings = get_gym_settings()
+            settings = self.api_client.get("/settings/")
 
-            self.gym_name.setText(settings["gym_name"])
-            self.owner_name.setText(settings["owner_name"])
-            self.gym_phone.setText(settings["phone"])
-            self.gym_email.setText(settings["email"])
-            self.gym_address.setPlainText(settings["address"])
-            self.currency.setText(settings["currency"])
-            self.timezone.setText(settings["timezone"])
+            self.gym_name.setText(settings.get("gym_name") or "")
+            self.owner_name.setText(settings.get("owner_name") or "")
+            self.gym_phone.setText(settings.get("phone") or "")
+            self.gym_email.setText(settings.get("email") or "")
+            self.gym_address.setPlainText(settings.get("address") or "")
+            self.currency.setText(settings.get("currency") or "INR")
+            self.timezone.setText(
+                settings.get("timezone") or "Asia/Kolkata"
+            )
 
         except Exception as error:
             QMessageBox.warning(
@@ -240,27 +228,22 @@ class SettingsPage(QWidget):
         self.save_button.setText("Saving...")
 
         try:
-            save_gym_settings(
-                gym_name=self.gym_name.text(),
-                owner_name=self.owner_name.text(),
-                phone=self.gym_phone.text(),
-                email=self.gym_email.text(),
-                address=self.gym_address.toPlainText(),
-                currency=self.currency.text(),
-                timezone=self.timezone.text(),
-            )
+            payload = {
+                "gym_name": self.gym_name.text().strip(),
+                "owner_name": self.owner_name.text().strip(),
+                "phone": self.gym_phone.text().strip(),
+                "email": self.gym_email.text().strip(),
+                "address": self.gym_address.toPlainText().strip(),
+                "currency": self.currency.text().strip(),
+                "timezone": self.timezone.text().strip(),
+            }
+
+            self.api_client.patch("/settings/", json=payload)
 
             QMessageBox.information(
                 self,
                 "Settings Saved",
                 "Gym profile has been saved successfully.",
-            )
-
-        except ValueError as error:
-            QMessageBox.warning(
-                self,
-                "Validation Error",
-                str(error),
             )
 
         except Exception as error:
@@ -274,9 +257,7 @@ class SettingsPage(QWidget):
             self.save_button.setEnabled(True)
             self.save_button.setText("Save Gym Profile")
 
-    # ========================================================
-    # DATABASE
-    # ========================================================
+    # BACKEND CONNECTION
 
     def _build_database_tab(self):
         page = QWidget()
@@ -290,18 +271,25 @@ class SettingsPage(QWidget):
         card_layout.setContentsMargins(20, 20, 20, 20)
         card_layout.setSpacing(12)
 
-        title = QLabel("Database Connection")
+        title = QLabel("Backend Connection")
         title.setStyleSheet("font-size: 18px; font-weight: bold;")
 
-        description = QLabel("Check whether FitFlow can connect to its TiDB database.")
+        description = QLabel(
+            "Check whether FitFlow can communicate with its backend "
+            "and database health endpoint."
+        )
         description.setWordWrap(True)
 
         self.database_status = QLabel("Not tested")
-        self.database_status.setStyleSheet("font-size: 16px; font-weight: bold;")
+        self.database_status.setStyleSheet(
+            "font-size: 16px; font-weight: bold;"
+        )
 
-        self.test_button = QPushButton("Test Database Connection")
+        self.test_button = QPushButton("Test Backend Connection")
         self.test_button.setObjectName("primaryButton")
-        self.test_button.clicked.connect(self.check_database_connection)
+        self.test_button.clicked.connect(
+            self.check_database_connection
+        )
 
         card_layout.addWidget(title)
         card_layout.addWidget(description)
@@ -318,37 +306,35 @@ class SettingsPage(QWidget):
         self.database_status.setText("Testing connection...")
 
         try:
-            test_connection()
+            self.api_client.get("/health")
 
-            self.database_status.setText("Connection successful")
+            self.database_status.setText("Backend connection successful")
             self.database_status.setStyleSheet(
-                "color: #16834a; font-size: 16px; " "font-weight: bold;"
+                "color: #16834a; font-size: 16px; font-weight: bold;"
             )
 
             QMessageBox.information(
                 self,
-                "Database Connected",
-                "FitFlow successfully connected to TiDB.",
+                "Backend Connected",
+                "FitFlow successfully communicated with its backend.",
             )
 
         except Exception as error:
             self.database_status.setText("Connection failed")
             self.database_status.setStyleSheet(
-                "color: #c0392b; font-size: 16px; " "font-weight: bold;"
+                "color: #c0392b; font-size: 16px; font-weight: bold;"
             )
 
             QMessageBox.critical(
                 self,
-                "Database Error",
-                f"Could not connect to TiDB:\n{error}",
+                "Connection Error",
+                f"Could not communicate with FitFlow backend:\n{error}",
             )
 
         finally:
             self.test_button.setEnabled(True)
 
-    # ========================================================
     # ABOUT
-    # ========================================================
 
     def _build_about_tab(self):
         page = QWidget()
@@ -366,7 +352,9 @@ class SettingsPage(QWidget):
 
         version = QLabel("Version: 1.0.0")
 
-        description = QLabel("Gym Management and Operations Intelligence System")
+        description = QLabel(
+            "Gym Management and Operations Intelligence System"
+        )
         description.setWordWrap(True)
 
         technologies = QLabel(
@@ -379,7 +367,9 @@ class SettingsPage(QWidget):
         )
         technologies.setStyleSheet("line-height: 1.5;")
 
-        debug_status = QLabel(f"Debug Mode: {'Enabled' if DEBUG else 'Disabled'}")
+        debug_status = QLabel(
+            f"Debug Mode: {'Enabled' if DEBUG else 'Disabled'}"
+        )
 
         card_layout.addWidget(app_title)
         card_layout.addWidget(version)

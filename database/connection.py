@@ -1,8 +1,8 @@
-
+from pathlib import Path
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
-
+import os
 from config.settings import DB_URL, BASE_DIR
 
 
@@ -30,7 +30,14 @@ if "ssl_mode" in url.query:
 # SSL CERTIFICATE
 # ============================================================
 
-SSL_CERT = BASE_DIR / "isrgrootx1.pem"
+
+
+SSL_CERT = Path(
+    os.getenv(
+        "DB_SSL_CA",
+        str(BASE_DIR / "isrgrootx1.pem")
+    )
+)
 
 if not SSL_CERT.exists():
     raise FileNotFoundError(

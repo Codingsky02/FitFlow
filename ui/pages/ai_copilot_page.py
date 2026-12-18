@@ -12,8 +12,6 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QThread, Signal
 
-from ai.copilot_service import ask_fitflow
-
 
 # ============================================================
 # BACKGROUND AI WORKER
@@ -24,27 +22,38 @@ class AIWorker(QThread):
     response_ready = Signal(str)
     error_occurred = Signal(str)
 
-    def __init__(self, question, history):
+    def __init__(self, api_client, question, history):
         super().__init__()
 
+        self.api_client = api_client
         self.question = question
         self.history = history
 
     def run(self):
 
         try:
-            response = ask_fitflow(
-                self.question,
-                self.history
+            result = self.api_client.post(
+                "/ai/copilot",
+                json={
+                    "question": self.question,
+                    "history": self.history,
+                },
             )
+
+            response = result.get("response", "")
+
+            if not response:
+                raise ValueError(
+                    "AI returned an empty response."
+                )
 
             self.response_ready.emit(response)
 
         except Exception:
             self.error_occurred.emit(
                 "Unable to contact FitFlow AI. "
-                "Please check your internet connection "
-                "and API configuration."
+                "Please check your backend connection "
+                "and AI configuration."
             )
 
 
@@ -54,9 +63,10 @@ class AIWorker(QThread):
 
 class AICopilotPage(QWidget):
 
-    def __init__(self):
+    def __init__(self, api_client):
         super().__init__()
 
+        self.api_client = api_client
         self.worker = None
 
         # Conversation memory
@@ -448,8 +458,9 @@ class AICopilotPage(QWidget):
         )
 
         self.worker = AIWorker(
+            self.api_client,
             question,
-            history_snapshot
+            history_snapshot,
         )
 
         self.worker.response_ready.connect(

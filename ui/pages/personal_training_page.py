@@ -1,38 +1,78 @@
 
-from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from datetime import datetime
+from decimal import Decimal
+from types import SimpleNamespace
 
 from PySide6.QtCore import Qt, QDateTime
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTabWidget, QTableWidget, QTableWidgetItem, QMessageBox,
-    QHeaderView, QAbstractItemView, QInputDialog, QLineEdit,
-    QComboBox, QFormLayout, QDialog, QDialogButtonBox,
-    QSpinBox, QDoubleSpinBox, QTextEdit, QDateTimeEdit
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QMessageBox,
+    QHeaderView,
+    QAbstractItemView,
+    QLineEdit,
+    QComboBox,
+    QFormLayout,
+    QDialog,
+    QDialogButtonBox,
+    QSpinBox,
+    QDoubleSpinBox,
+    QTextEdit,
+    QDateTimeEdit,
 )
-
-from services.personal_training_service import (
-    create_pt_package,
-    get_all_pt_packages,
-    update_pt_package,
-    deactivate_pt_package,
-    create_pt_subscription,
-    get_all_pt_subscriptions,
-    update_pt_subscription_status,
-    schedule_pt_session,
-    get_all_pt_sessions,
-    update_pt_session_status,
-    get_remaining_pt_sessions,
-    get_completed_pt_session_count,
-)
-
-from services.member_service import get_all_members
-from services.trainer_service import get_all_trainers
 
 
 # ============================================================
-# REUSABLE TABLE
+# HELPERS
 # ============================================================
+
+def to_record(data):
+    if isinstance(data, dict):
+        return SimpleNamespace(**data)
+    return data
+
+
+def parse_datetime(value):
+    if isinstance(value, datetime):
+        return value
+
+    if not value:
+        return None
+
+    try:
+        return datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def display_date(value):
+    if not value:
+        return "-"
+
+    parsed = parse_datetime(value)
+
+    if parsed:
+        return parsed.strftime("%d %b %Y")
+
+    return str(value)
+
+
+def display_datetime(value):
+    parsed = parse_datetime(value)
+
+    if parsed:
+        return parsed.strftime("%d %b %Y, %I:%M %p")
+
+    return str(value or "-")
+
 
 def create_table(headers):
     table = QTableWidget()
@@ -141,9 +181,13 @@ class PackageDialog(QDialog):
 
         if package:
             self.name_input.setText(package.name)
-            self.sessions_input.setValue(package.total_sessions)
+            self.sessions_input.setValue(
+                package.total_sessions
+            )
             self.price_input.setValue(float(package.price))
-            self.validity_input.setValue(package.validity_days)
+            self.validity_input.setValue(
+                package.validity_days
+            )
             self.description_input.setPlainText(
                 package.description or ""
             )
@@ -152,10 +196,13 @@ class PackageDialog(QDialog):
         return {
             "name": self.name_input.text().strip(),
             "total_sessions": self.sessions_input.value(),
-            "price": Decimal(str(self.price_input.value())),
+            "price": str(
+                Decimal(str(self.price_input.value()))
+            ),
             "validity_days": self.validity_input.value(),
             "description": (
-                self.description_input.toPlainText().strip() or None
+                self.description_input.toPlainText().strip()
+                or None
             ),
         }
 
@@ -165,8 +212,10 @@ class PackageDialog(QDialog):
 # ============================================================
 
 class SubscriptionDialog(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, api_client, parent=None):
         super().__init__(parent)
+
+        self.api_client = api_client
 
         self.setWindowTitle("Create PT Subscription")
         self.setMinimumWidth(420)
@@ -196,27 +245,49 @@ class SubscriptionDialog(QDialog):
         layout.addWidget(buttons)
 
     def _load_dropdowns(self):
-        members = get_all_members(active_only=True, limit=1000)
-        trainers = get_all_trainers(active_only=True, limit=1000)
-        packages = get_all_pt_packages(active_only=True)
+        members = self.api_client.get(
+            "/members/",
+            params={
+                "active_only": True,
+                "limit": 200,
+                "offset": 0,
+            },
+        ) or []
+
+        trainers = self.api_client.get(
+            "/trainers/",
+            params={
+                "active_only": True,
+                "limit": 200,
+                "offset": 0,
+            },
+        ) or []
+
+        packages = self.api_client.get(
+            "/pt/packages/",
+            params={"active_only": True},
+        ) or []
 
         for member in members:
+            member = to_record(member)
             self.member_combo.addItem(
                 f"{member.full_name} (#{member.id})",
-                member.id
+                member.id,
             )
 
         for trainer in trainers:
+            trainer = to_record(trainer)
             self.trainer_combo.addItem(
                 f"{trainer.full_name} (#{trainer.id})",
-                trainer.id
+                trainer.id,
             )
 
         for package in packages:
+            package = to_record(package)
             self.package_combo.addItem(
                 f"{package.name} - ₹{package.price} "
                 f"({package.total_sessions} sessions)",
-                package.id
+                package.id,
             )
 
     def get_data(self):
@@ -247,7 +318,7 @@ class SessionDialog(QDialog):
             self.subscription_combo.addItem(
                 f"Subscription #{subscription.id} "
                 f"(Member #{subscription.member_id})",
-                subscription.id
+                subscription.id,
             )
 
         self.datetime_input = QDateTimeEdit()
@@ -255,7 +326,9 @@ class SessionDialog(QDialog):
         self.datetime_input.setDisplayFormat(
             "dd MMM yyyy, hh:mm AP"
         )
-        self.datetime_input.setDateTime(QDateTime.currentDateTime())
+        self.datetime_input.setDateTime(
+            QDateTime.currentDateTime()
+        )
 
         self.duration_input = QSpinBox()
         self.duration_input.setRange(1, 600)
@@ -282,13 +355,17 @@ class SessionDialog(QDialog):
         layout.addWidget(buttons)
 
     def get_data(self):
+        scheduled_at = (
+            self.datetime_input.dateTime().toPython()
+        )
+
         return {
             "subscription_id": self.subscription_combo.currentData(),
-            "scheduled_at": (
-                self.datetime_input.dateTime().toPython()
-            ),
+            "scheduled_at": scheduled_at.isoformat(),
             "duration_minutes": self.duration_input.value(),
-            "notes": self.notes_input.toPlainText().strip() or None,
+            "notes": (
+                self.notes_input.toPlainText().strip() or None
+            ),
         }
 
 
@@ -297,8 +374,10 @@ class SessionDialog(QDialog):
 # ============================================================
 
 class PersonalTrainingPage(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, api_client, parent=None):
         super().__init__(parent)
+
+        self.api_client = api_client
 
         self.packages = []
         self.subscriptions = []
@@ -307,13 +386,16 @@ class PersonalTrainingPage(QWidget):
         self._build_ui()
         self.refresh_all()
 
+    # --------------------------------------------------------
+    # UI
+    # --------------------------------------------------------
+
     def _build_ui(self):
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(25, 22, 25, 22)
         main_layout.setSpacing(16)
 
         header = QHBoxLayout()
-
         title_layout = QVBoxLayout()
 
         title = QLabel("Personal Training")
@@ -324,7 +406,9 @@ class PersonalTrainingPage(QWidget):
         subtitle = QLabel(
             "Manage PT packages, subscriptions and sessions."
         )
-        subtitle.setStyleSheet("color: #718096; font-size: 13px;")
+        subtitle.setStyleSheet(
+            "color: #718096; font-size: 13px;"
+        )
 
         title_layout.addWidget(title)
         title_layout.addWidget(subtitle)
@@ -358,11 +442,15 @@ class PersonalTrainingPage(QWidget):
 
         add_button = QPushButton("+ Create Package")
         edit_button = QPushButton("Edit Selected")
-        deactivate_button = QPushButton("Deactivate Selected")
+        deactivate_button = QPushButton(
+            "Deactivate Selected"
+        )
 
         add_button.clicked.connect(self.create_package)
         edit_button.clicked.connect(self.edit_package)
-        deactivate_button.clicked.connect(self.deactivate_package)
+        deactivate_button.clicked.connect(
+            self.deactivate_package
+        )
 
         buttons.addWidget(add_button)
         buttons.addWidget(edit_button)
@@ -372,16 +460,24 @@ class PersonalTrainingPage(QWidget):
         layout.addLayout(buttons)
 
         self.package_table = create_table([
-            "ID", "Package Name", "Sessions",
-            "Price", "Validity", "Status"
+            "ID",
+            "Package Name",
+            "Sessions",
+            "Price",
+            "Validity",
+            "Status",
         ])
 
         layout.addWidget(self.package_table)
-
         self.tabs.addTab(page, "PT Packages")
 
     def load_packages(self):
-        self.packages = get_all_pt_packages(active_only=False)
+        data = self.api_client.get(
+            "/pt/packages/",
+            params={"active_only": False},
+        ) or []
+
+        self.packages = [to_record(item) for item in data]
 
         self.package_table.setRowCount(0)
 
@@ -410,9 +506,15 @@ class PersonalTrainingPage(QWidget):
             return
 
         try:
-            create_pt_package(**dialog.get_data())
+            self.api_client.post(
+                "/pt/packages/",
+                json=dialog.get_data(),
+            )
+
             QMessageBox.information(
-                self, "Success", "PT package created successfully."
+                self,
+                "Success",
+                "PT package created successfully.",
             )
             self.load_packages()
 
@@ -431,8 +533,9 @@ class PersonalTrainingPage(QWidget):
 
         if not package.is_active:
             QMessageBox.warning(
-                self, "Inactive Package",
-                "Inactive packages cannot be edited here."
+                self,
+                "Inactive Package",
+                "Inactive packages cannot be edited here.",
             )
             return
 
@@ -442,9 +545,9 @@ class PersonalTrainingPage(QWidget):
             return
 
         try:
-            update_pt_package(
-                package.id,
-                **dialog.get_data()
+            self.api_client.patch(
+                f"/pt/packages/{package.id}",
+                json=dialog.get_data(),
             )
 
             QMessageBox.information(
@@ -467,8 +570,9 @@ class PersonalTrainingPage(QWidget):
 
         if not package.is_active:
             QMessageBox.information(
-                self, "Already Inactive",
-                "This package is already inactive."
+                self,
+                "Already Inactive",
+                "This package is already inactive.",
             )
             return
 
@@ -482,7 +586,11 @@ class PersonalTrainingPage(QWidget):
             return
 
         try:
-            deactivate_pt_package(package.id)
+            self.api_client.post(
+                f"/pt/packages/{package.id}/deactivate",
+                json={},
+            )
+
             self.load_packages()
 
         except Exception as error:
@@ -501,10 +609,14 @@ class PersonalTrainingPage(QWidget):
         buttons = QHBoxLayout()
 
         add_button = QPushButton("+ New Subscription")
-        cancel_button = QPushButton("Cancel Selected Subscription")
+        cancel_button = QPushButton(
+            "Cancel Selected Subscription"
+        )
 
         add_button.clicked.connect(self.create_subscription)
-        cancel_button.clicked.connect(self.cancel_subscription)
+        cancel_button.clicked.connect(
+            self.cancel_subscription
+        )
 
         buttons.addWidget(add_button)
         buttons.addWidget(cancel_button)
@@ -513,26 +625,46 @@ class PersonalTrainingPage(QWidget):
         layout.addLayout(buttons)
 
         self.subscription_table = create_table([
-            "ID", "Member ID", "Trainer ID", "Package ID",
-            "Total Sessions", "Completed", "Remaining",
-            "Start Date", "Expiry Date", "Status"
+            "ID",
+            "Member ID",
+            "Trainer ID",
+            "Package ID",
+            "Total Sessions",
+            "Completed",
+            "Remaining",
+            "Start Date",
+            "Expiry Date",
+            "Status",
         ])
 
         layout.addWidget(self.subscription_table)
-
         self.tabs.addTab(page, "Subscriptions")
 
     def load_subscriptions(self):
-        self.subscriptions = get_all_pt_subscriptions(limit=500)
+        data = self.api_client.get(
+            "/pt/subscriptions/",
+            params={"limit": 200, "offset": 0},
+        ) or []
+
+        self.subscriptions = [
+            to_record(item) for item in data
+        ]
 
         self.subscription_table.setRowCount(0)
 
         for subscription in self.subscriptions:
-            completed = get_completed_pt_session_count(
-                subscription.id
+            analytics = self.api_client.get(
+                f"/pt/subscriptions/{subscription.id}/analytics"
             )
-            remaining = get_remaining_pt_sessions(
-                subscription.id
+
+            analytics = to_record(analytics or {})
+
+            completed = getattr(
+                analytics, "completed_sessions", 0
+            )
+            remaining = getattr(
+                analytics, "remaining_sessions",
+                max(0, subscription.total_sessions - completed),
             )
 
             row = self.subscription_table.rowCount()
@@ -546,8 +678,8 @@ class PersonalTrainingPage(QWidget):
                 subscription.total_sessions,
                 completed,
                 remaining,
-                subscription.start_date,
-                subscription.expiry_date,
+                display_date(subscription.start_date),
+                display_date(subscription.expiry_date),
                 subscription.status.title(),
             ]
 
@@ -557,30 +689,36 @@ class PersonalTrainingPage(QWidget):
                 )
 
     def create_subscription(self):
-        dialog = SubscriptionDialog(self)
-
-        if (
-            dialog.member_combo.count() == 0
-            or dialog.trainer_combo.count() == 0
-            or dialog.package_combo.count() == 0
-        ):
-            QMessageBox.warning(
-                self,
-                "Missing Data",
-                "Active members, trainers and PT packages "
-                "are required before creating a subscription."
-            )
-            return
-
-        if not dialog.exec():
-            return
-
         try:
-            create_pt_subscription(**dialog.get_data())
+            dialog = SubscriptionDialog(
+                self.api_client, self
+            )
+
+            if (
+                dialog.member_combo.count() == 0
+                or dialog.trainer_combo.count() == 0
+                or dialog.package_combo.count() == 0
+            ):
+                QMessageBox.warning(
+                    self,
+                    "Missing Data",
+                    "Active members, trainers and PT packages "
+                    "are required before creating a subscription.",
+                )
+                return
+
+            if not dialog.exec():
+                return
+
+            self.api_client.post(
+                "/pt/subscriptions/",
+                json=dialog.get_data(),
+            )
 
             QMessageBox.information(
-                self, "Success",
-                "PT subscription created successfully."
+                self,
+                "Success",
+                "PT subscription created successfully.",
             )
 
             self.load_subscriptions()
@@ -600,8 +738,9 @@ class PersonalTrainingPage(QWidget):
 
         if subscription.status != "active":
             QMessageBox.warning(
-                self, "Cannot Cancel",
-                "Only active subscriptions can be cancelled."
+                self,
+                "Cannot Cancel",
+                "Only active subscriptions can be cancelled.",
             )
             return
 
@@ -615,9 +754,11 @@ class PersonalTrainingPage(QWidget):
             return
 
         try:
-            update_pt_subscription_status(
-                subscription.id, "cancelled"
+            self.api_client.patch(
+                f"/pt/subscriptions/{subscription.id}/status",
+                json={"status": "cancelled"},
             )
+
             self.load_subscriptions()
 
         except Exception as error:
@@ -640,7 +781,9 @@ class PersonalTrainingPage(QWidget):
         cancel_button = QPushButton("Mark Cancelled")
         missed_button = QPushButton("Mark Missed")
 
-        schedule_button.clicked.connect(self.schedule_session)
+        schedule_button.clicked.connect(
+            self.schedule_session
+        )
         complete_button.clicked.connect(
             lambda: self.change_session_status("completed")
         )
@@ -660,16 +803,25 @@ class PersonalTrainingPage(QWidget):
         layout.addLayout(buttons)
 
         self.session_table = create_table([
-            "ID", "Subscription ID", "Trainer ID",
-            "Scheduled At", "Duration", "Status", "Notes"
+            "ID",
+            "Subscription ID",
+            "Trainer ID",
+            "Scheduled At",
+            "Duration",
+            "Status",
+            "Notes",
         ])
 
         layout.addWidget(self.session_table)
-
         self.tabs.addTab(page, "Sessions")
 
     def load_sessions(self):
-        self.sessions = get_all_pt_sessions(limit=500)
+        data = self.api_client.get(
+            "/pt/sessions/",
+            params={"limit": 200, "offset": 0},
+        ) or []
+
+        self.sessions = [to_record(item) for item in data]
 
         self.session_table.setRowCount(0)
 
@@ -681,9 +833,7 @@ class PersonalTrainingPage(QWidget):
                 training_session.id,
                 training_session.subscription_id,
                 training_session.trainer_id,
-                training_session.scheduled_at.strftime(
-                    "%d %b %Y, %I:%M %p"
-                ),
+                display_datetime(training_session.scheduled_at),
                 f"{training_session.duration_minutes} min",
                 training_session.status.title(),
                 training_session.notes or "-",
@@ -705,21 +855,27 @@ class PersonalTrainingPage(QWidget):
             QMessageBox.warning(
                 self,
                 "No Active Subscriptions",
-                "Create an active PT subscription first."
+                "Create an active PT subscription first.",
             )
             return
 
-        dialog = SessionDialog(active_subscriptions, self)
+        dialog = SessionDialog(
+            active_subscriptions, self
+        )
 
         if not dialog.exec():
             return
 
         try:
-            schedule_pt_session(**dialog.get_data())
+            self.api_client.post(
+                "/pt/sessions/",
+                json=dialog.get_data(),
+            )
 
             QMessageBox.information(
-                self, "Success",
-                "PT session scheduled successfully."
+                self,
+                "Success",
+                "PT session scheduled successfully.",
             )
 
             self.load_sessions()
@@ -742,7 +898,7 @@ class PersonalTrainingPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Cannot Update",
-                "Only scheduled sessions can change status."
+                "Only scheduled sessions can change status.",
             )
             return
 
@@ -757,14 +913,15 @@ class PersonalTrainingPage(QWidget):
             return
 
         try:
-            update_pt_session_status(
-                training_session.id,
-                new_status
+            self.api_client.patch(
+                f"/pt/sessions/{training_session.id}/status",
+                json={"status": new_status},
             )
 
             QMessageBox.information(
-                self, "Updated",
-                f"Session marked as {new_status}."
+                self,
+                "Updated",
+                f"Session marked as {new_status}.",
             )
 
             self.load_sessions()
@@ -786,7 +943,7 @@ class PersonalTrainingPage(QWidget):
             QMessageBox.warning(
                 self,
                 "No Selection",
-                "Please select a record first."
+                "Please select a record first.",
             )
             return None
 
@@ -801,13 +958,18 @@ class PersonalTrainingPage(QWidget):
 
     def refresh_all(self):
         try:
+            self.refresh_button.setEnabled(False)
+
             self.load_packages()
-            self.load_subscriptions()
             self.load_sessions()
+            self.load_subscriptions()
 
         except Exception as error:
             QMessageBox.critical(
                 self,
                 "Personal Training Error",
-                f"Could not load Personal Training data:\n{error}"
+                f"Could not load Personal Training data:\n{error}",
             )
+
+        finally:
+            self.refresh_button.setEnabled(True)

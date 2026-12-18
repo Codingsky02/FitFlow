@@ -189,49 +189,49 @@ class MainWindow(QMainWindow):
 
         from ui.pages.trainers_page import TrainersPage
 
-        return TrainersPage()
+        return TrainersPage(self.api_client)
 
     def create_memberships_page(self):
 
         from ui.pages.memberships_page import MembershipsPage
 
-        return MembershipsPage()
+        return MembershipsPage(self.api_client)
 
     def create_payments_page(self):
 
         from ui.pages.payments_page import PaymentsPage
 
-        return PaymentsPage()
+        return PaymentsPage(self.api_client)
 
     def create_attendance_page(self):
 
         from ui.pages.attendance_page import AttendancePage
 
-        return AttendancePage()
+        return AttendancePage(self.api_client)
 
     def create_personal_training_page(self):
 
         from ui.pages.personal_training_page import PersonalTrainingPage
 
-        return PersonalTrainingPage()
+        return PersonalTrainingPage(self.api_client )
 
     def create_expenses_page(self):
 
         from ui.pages.expenses_page import ExpensesPage
 
-        return ExpensesPage()
+        return ExpensesPage(self.api_client)
 
     def create_settings_page(self):
 
         from ui.pages.settings_page import SettingsPage
 
-        return SettingsPage()
+        return SettingsPage(self.api_client)
 
     def create_ai_copilot_page(self):
 
         from ui.pages.ai_copilot_page import AICopilotPage
 
-        return AICopilotPage()
+        return AICopilotPage(self.api_client)
 
     # ========================================================
     # LAZY PAGE INITIALIZATION

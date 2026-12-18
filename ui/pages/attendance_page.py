@@ -1,29 +1,22 @@
+
 from datetime import date, datetime, timezone
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QLineEdit, QComboBox, QTableWidget,
     QTableWidgetItem, QMessageBox, QHeaderView,
-    QFrame, QAbstractItemView
+    QFrame, QAbstractItemView,
 )
 from PySide6.QtCore import Qt
-
-from services.attendance_service import (
-    get_all_attendance,
-    get_daily_attendance,
-    get_open_attendance,
-    get_daily_attendance_count,
-    check_out_member
-)
-from services.member_service import get_member_by_id
 
 from ui.dialogs.attendance_dialog import AttendanceDialog
 
 
 class AttendancePage(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, api_client, parent=None):
         super().__init__(parent)
 
+        self.api_client = api_client
         self.attendance_records = []
         self.member_cache = {}
 
@@ -35,9 +28,7 @@ class AttendancePage(QWidget):
         main_layout.setContentsMargins(25, 22, 25, 22)
         main_layout.setSpacing(18)
 
-        # Header
         header = QHBoxLayout()
-
         title_layout = QVBoxLayout()
 
         title = QLabel("Attendance Management")
@@ -50,7 +41,6 @@ class AttendancePage(QWidget):
 
         title_layout.addWidget(title)
         title_layout.addWidget(subtitle)
-
         header.addLayout(title_layout)
         header.addStretch()
 
@@ -61,11 +51,9 @@ class AttendancePage(QWidget):
             "font-weight: bold; padding: 9px 16px; border-radius: 7px;"
         )
         self.checkin_button.clicked.connect(self.open_checkin_dialog)
-
         header.addWidget(self.checkin_button)
         main_layout.addLayout(header)
 
-        # Summary cards
         summary_layout = QHBoxLayout()
         summary_layout.setSpacing(14)
 
@@ -81,11 +69,12 @@ class AttendancePage(QWidget):
 
         main_layout.addLayout(summary_layout)
 
-        # Filters
         filter_layout = QHBoxLayout()
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search by member name or ID...")
+        self.search_input.setPlaceholderText(
+            "Search by member name or ID..."
+        )
         self.search_input.setMinimumHeight(38)
         self.search_input.textChanged.connect(self.apply_filters)
 
@@ -94,7 +83,9 @@ class AttendancePage(QWidget):
         self.filter_combo.addItem("Today's Attendance", "today")
         self.filter_combo.addItem("Currently Checked-in", "open")
         self.filter_combo.setMinimumHeight(38)
-        self.filter_combo.currentIndexChanged.connect(self.load_attendance)
+        self.filter_combo.currentIndexChanged.connect(
+            self.load_attendance
+        )
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setMinimumHeight(38)
@@ -112,20 +103,13 @@ class AttendancePage(QWidget):
         filter_layout.addWidget(self.filter_combo)
         filter_layout.addWidget(self.refresh_button)
         filter_layout.addWidget(self.checkout_button)
-
         main_layout.addLayout(filter_layout)
 
-        # Attendance table
         self.table = QTableWidget()
         self.table.setColumnCount(7)
         self.table.setHorizontalHeaderLabels([
-            "ID",
-            "Member",
-            "Check-in",
-            "Check-out",
-            "Duration",
-            "Status",
-            "Notes"
+            "ID", "Member", "Check-in", "Check-out",
+            "Duration", "Status", "Notes",
         ])
 
         self.table.setSelectionBehavior(
@@ -144,7 +128,6 @@ class AttendancePage(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.ResizeToContents
         )
-
         self.table.setAlternatingRowColors(True)
         self.table.setStyleSheet("""
             QTableWidget {
@@ -199,41 +182,67 @@ class AttendancePage(QWidget):
 
         card_layout.addWidget(heading_label)
         card_layout.addWidget(value_label)
-
         parent_layout.addWidget(card)
+
         return value_label
+
+    @staticmethod
+    def _parse_datetime(value):
+        if value is None:
+            return None
+
+        if isinstance(value, datetime):
+            return value
+
+        return datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
 
     def load_attendance(self):
         try:
             today = date.today()
+            today_text = today.isoformat()
 
+            count_data = self.api_client.get(
+                f"/attendance/daily/{today_text}/count"
+            )
             self.today_value.setText(
-                str(get_daily_attendance_count(today))
+                str(count_data.get("count", 0))
             )
 
-            open_records = get_open_attendance()
+            open_records = self.api_client.get("/attendance/open") or []
             self.open_value.setText(str(len(open_records)))
 
             selected_filter = self.filter_combo.currentData()
 
             if selected_filter == "today":
-                records = get_daily_attendance(today)
+                records = self.api_client.get(
+                    f"/attendance/daily/{today_text}"
+                ) or []
             elif selected_filter == "open":
                 records = open_records
             else:
-                records = get_all_attendance(limit=500)
+                records = self.api_client.get(
+                    "/attendance/",
+                    params={"limit": 200, "offset": 0},
+                ) or []
 
             self.attendance_records = records
             self.total_value.setText(str(len(records)))
 
-            self.member_cache.clear()
+            members = self.api_client.get(
+                "/members/",
+                params={
+                    "active_only": False,
+                    "limit": 200,
+                    "offset": 0,
+                },
+            ) or []
 
-            for record in records:
-                if record.member_id not in self.member_cache:
-                    member = get_member_by_id(record.member_id)
-                    self.member_cache[record.member_id] = (
-                        member.full_name if member else "Unknown Member"
-                    )
+            self.member_cache = {
+                member["id"]: member.get("full_name", "Unknown Member")
+                for member in members
+            }
 
             self.apply_filters()
 
@@ -245,21 +254,22 @@ class AttendancePage(QWidget):
             QMessageBox.critical(
                 self,
                 "Attendance Error",
-                f"Could not load attendance:\n{error}"
+                f"Could not load attendance:\n{error}",
             )
+            self.footer_label.setText("Could not load attendance.")
 
     def apply_filters(self):
         search_text = self.search_input.text().strip().lower()
-
         filtered_records = []
 
         for record in self.attendance_records:
+            member_id = record.get("member_id")
             member_name = self.member_cache.get(
-                record.member_id, "Unknown Member"
+                member_id, "Unknown Member"
             )
 
             searchable = (
-                f"{record.id} {record.member_id} {member_name}"
+                f"{record.get('id')} {member_id} {member_name}"
             ).lower()
 
             if search_text and search_text not in searchable:
@@ -269,18 +279,21 @@ class AttendancePage(QWidget):
 
         self._populate_table(filtered_records)
 
-    def _format_datetime(self, value):
+    @staticmethod
+    def _format_datetime(value):
         if value is None:
             return "-"
 
-        return value.strftime("%d %b %Y, %I:%M %p")
+        parsed = AttendancePage._parse_datetime(value)
+        return parsed.strftime("%d %b %Y, %I:%M %p")
 
     def _format_duration(self, checkin, checkout):
+        start = self._parse_datetime(checkin)
+
         if checkout is None:
             return "In progress"
 
-        start = checkin
-        end = checkout
+        end = self._parse_datetime(checkout)
 
         if start.tzinfo is None and end.tzinfo is not None:
             end = end.replace(tzinfo=None)
@@ -288,7 +301,6 @@ class AttendancePage(QWidget):
             end = end.replace(tzinfo=timezone.utc)
 
         seconds = max(0, int((end - start).total_seconds()))
-
         hours, remainder = divmod(seconds, 3600)
         minutes = remainder // 60
 
@@ -301,35 +313,31 @@ class AttendancePage(QWidget):
             row = self.table.rowCount()
             self.table.insertRow(row)
 
+            member_id = record.get("member_id")
             member_name = self.member_cache.get(
-                record.member_id, "Unknown Member"
+                member_id, "Unknown Member"
             )
 
-            duration = self._format_duration(
-                record.check_in, record.check_out
-            )
+            checkin = record.get("check_in")
+            checkout = record.get("check_out")
 
-            status = (
-                "Checked-in"
-                if record.check_out is None
-                else "Completed"
-            )
+            duration = self._format_duration(checkin, checkout)
+            status = "Checked-in" if checkout is None else "Completed"
 
             values = [
-                record.id,
-                f"{member_name} (#{record.member_id})",
-                self._format_datetime(record.check_in),
-                self._format_datetime(record.check_out),
+                record.get("id"),
+                f"{member_name} (#{member_id})",
+                self._format_datetime(checkin),
+                self._format_datetime(checkout),
                 duration,
                 status,
-                record.notes or "-"
+                record.get("notes") or "-",
             ]
 
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 item.setFlags(
-                    item.flags()
-                    & ~Qt.ItemFlag.ItemIsEditable
+                    item.flags() & ~Qt.ItemFlag.ItemIsEditable
                 )
 
                 if column in (0, 4, 5):
@@ -344,7 +352,7 @@ class AttendancePage(QWidget):
         )
 
     def open_checkin_dialog(self):
-        dialog = AttendanceDialog(self)
+        dialog = AttendanceDialog(self.api_client, self)
 
         if dialog.exec():
             self.load_attendance()
@@ -356,22 +364,19 @@ class AttendancePage(QWidget):
             QMessageBox.warning(
                 self,
                 "No Selection",
-                "Please select an attendance record first."
+                "Please select an attendance record first.",
             )
             return
 
         row = selected_rows[0].row()
-        attendance_id = int(
-            self.table.item(row, 0).text()
-        )
-
+        attendance_id = int(self.table.item(row, 0).text())
         status = self.table.item(row, 5).text()
 
         if status != "Checked-in":
             QMessageBox.information(
                 self,
                 "Already Checked-out",
-                "This member has already checked out."
+                "This member has already checked out.",
             )
             return
 
@@ -381,26 +386,28 @@ class AttendancePage(QWidget):
             f"Are you sure you want to check out attendance "
             f"record #{attendance_id}?",
             QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No
+            | QMessageBox.StandardButton.No,
         )
 
         if confirmation != QMessageBox.StandardButton.Yes:
             return
 
         try:
-            check_out_member(attendance_id)
+            self.api_client.post(
+                f"/attendance/{attendance_id}/check-out",
+                json={},
+            )
 
             QMessageBox.information(
                 self,
                 "Success",
-                "Member checked out successfully."
+                "Member checked out successfully.",
             )
-
             self.load_attendance()
 
         except Exception as error:
             QMessageBox.warning(
                 self,
                 "Check-out Failed",
-                str(error)
+                str(error),
             )

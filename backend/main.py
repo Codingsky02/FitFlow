@@ -1,7 +1,6 @@
 from fastapi import FastAPI
-
 from backend.core.config import APP_NAME, APP_VERSION
-
+from backend.api.routes.ai import router as ai_router
 from backend.api.routes.health import router as health_router
 from backend.api.routes.auth import router as auth_router
 from backend.api.routes.members import router as members_router
@@ -35,19 +34,10 @@ app.include_router(memberships_router, prefix="/api/v1")
 app.include_router(payments_router, prefix="/api/v1")
 app.include_router(attendance_router, prefix="/api/v1")
 app.include_router(expenses_router, prefix="/api/v1")
-app.include_router(
-    personal_training_router,
-    prefix="/api/v1",
-)
-app.include_router(
-    settings_router,
-    prefix="/api/v1",
-)
-app.include_router(
-    analytics_router,
-    prefix="/api/v1",
-)
-
+app.include_router(personal_training_router,prefix="/api/v1",)
+app.include_router(settings_router, prefix="/api/v1",)
+app.include_router( analytics_router,prefix="/api/v1",)
+app.include_router(ai_router, prefix="/api/v1",)
 
 @app.get("/")
 async def root():
@@ -56,3 +46,5 @@ async def root():
         "version": APP_VERSION,
         "message": "FitFlow API is running.",
     }
+   
+

@@ -1,7 +1,7 @@
 
 from datetime import datetime
 from decimal import Decimal
-from operator import index
+from types import SimpleNamespace
 
 from PySide6.QtCore import Qt, QDateTime
 from PySide6.QtWidgets import (
@@ -26,14 +26,35 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
 )
 
-from services.expense_service import (
-    create_expense,
-    get_all_expenses,
-    search_expenses,
-    update_expense,
-    get_total_expenses,
-    get_category_expense_total,
-)
+
+def to_record(data):
+    if isinstance(data, dict):
+        return SimpleNamespace(**data)
+    return data
+
+
+def parse_datetime(value):
+    if isinstance(value, datetime):
+        return value
+
+    if not value:
+        return None
+
+    try:
+        return datetime.fromisoformat(
+            str(value).replace("Z", "+00:00")
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def format_expense_date(value):
+    parsed = parse_datetime(value)
+
+    if parsed:
+        return parsed.strftime("%d %b %Y, %I:%M %p")
+
+    return "-"
 
 
 # ============================================================
@@ -42,9 +63,10 @@ from services.expense_service import (
 
 class ExpenseDialog(QDialog):
 
-    def __init__(self, expense=None, parent=None):
+    def __init__(self, api_client, expense=None, parent=None):
         super().__init__(parent)
 
+        self.api_client = api_client
         self.expense = expense
 
         self.setWindowTitle(
@@ -73,11 +95,13 @@ class ExpenseDialog(QDialog):
         form.setSpacing(12)
 
         self.title_input = QLineEdit()
+        self.title_input.setMaxLength(150)
         self.title_input.setPlaceholderText(
             "e.g. Electricity Bill"
         )
 
         self.category_input = QLineEdit()
+        self.category_input.setMaxLength(50)
         self.category_input.setPlaceholderText(
             "e.g. Utilities, Maintenance"
         )
@@ -141,7 +165,6 @@ class ExpenseDialog(QDialog):
 
     def _load_expense(self):
         self.title_input.setText(self.expense.title or "")
-
         self.category_input.setText(
             self.expense.category or ""
         )
@@ -151,10 +174,9 @@ class ExpenseDialog(QDialog):
         )
 
         method = self.expense.payment_method or "cash"
-
         index = self.payment_input.findText(
             method,
-            Qt.MatchFlag.MatchFixedString
+            Qt.MatchFlag.MatchFixedString,
         )
 
         if index >= 0:
@@ -162,20 +184,22 @@ class ExpenseDialog(QDialog):
         else:
             self.payment_input.setCurrentText(method)
 
-        if self.expense.expense_date:
-            expense_date = self.expense.expense_date
-
-        self.date_input.setDateTime(
-            QDateTime(
-                expense_date.year,
-                expense_date.month,
-                expense_date.day,
-                expense_date.hour,
-                expense_date.minute,
-                expense_date.second,
-                expense_date.microsecond // 1000,
-            )
+        expense_date = parse_datetime(
+            self.expense.expense_date
         )
+
+        if expense_date:
+            self.date_input.setDateTime(
+                QDateTime(
+                    expense_date.year,
+                    expense_date.month,
+                    expense_date.day,
+                    expense_date.hour,
+                    expense_date.minute,
+                    expense_date.second,
+                    expense_date.microsecond // 1000,
+                )
+            )
 
         self.notes_input.setPlainText(
             self.expense.notes or ""
@@ -193,79 +217,72 @@ class ExpenseDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Validation Error",
-                "Please fill all required fields."
+                "Please fill all required fields.",
             )
             return
 
         if len(title) > 150:
             QMessageBox.warning(
                 self, "Validation Error",
-                "Title cannot exceed 150 characters."
+                "Title cannot exceed 150 characters.",
             )
             return
 
         if len(category) > 50:
             QMessageBox.warning(
                 self, "Validation Error",
-                "Category cannot exceed 50 characters."
+                "Category cannot exceed 50 characters.",
             )
             return
 
         if len(payment_method) > 30:
             QMessageBox.warning(
                 self, "Validation Error",
-                "Payment method cannot exceed 30 characters."
+                "Payment method cannot exceed 30 characters.",
             )
             return
 
         if len(notes) > 500:
             QMessageBox.warning(
                 self, "Validation Error",
-                "Notes cannot exceed 500 characters."
+                "Notes cannot exceed 500 characters.",
             )
             return
 
-        try:
-            expense_date = self.date_input.dateTime().toPython()
+        payload = {
+            "title": title,
+            "category": category,
+            "amount": str(
+                Decimal(str(self.amount_input.value()))
+            ),
+            "payment_method": payment_method,
+            "expense_date": (
+                self.date_input.dateTime()
+                .toPython()
+                .isoformat()
+            ),
+            "notes": notes or None,
+        }
 
+        try:
             if self.expense:
-                update_expense(
-                    expense_id=self.expense.id,
-                    title=title,
-                    category=category,
-                    amount=Decimal(
-                        str(self.amount_input.value())
-                    ),
-                    payment_method=payment_method,
-                    expense_date=expense_date,
-                    notes=notes,
+                self.api_client.patch(
+                    f"/expenses/{self.expense.id}",
+                    json=payload,
                 )
             else:
-                create_expense(
-                    title=title,
-                    category=category,
-                    amount=Decimal(
-                        str(self.amount_input.value())
-                    ),
-                    payment_method=payment_method,
-                    expense_date=expense_date,
-                    notes=notes or None,
+                self.api_client.post(
+                    "/expenses/",
+                    json=payload,
                 )
 
             self.accept()
 
-        except (ValueError, TypeError) as error:
-            QMessageBox.warning(
-                self,
-                "Could Not Save Expense",
-                str(error)
-            )
-
         except Exception as error:
             QMessageBox.critical(
                 self,
-                "Database Error",
-                f"Something went wrong:\n{error}"
+                "Could Not Save Expense",
+                str(error),
             )
 
 
@@ -275,9 +292,10 @@ class ExpenseDialog(QDialog):
 
 class ExpensesPage(QWidget):
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, api_client, parent=None):
+        super().__init__(parent)
 
+        self.api_client = api_client
         self.expenses = []
 
         self._build_ui()
@@ -292,9 +310,7 @@ class ExpensesPage(QWidget):
         main_layout.setContentsMargins(25, 20, 25, 20)
         main_layout.setSpacing(18)
 
-        # Header
         header = QHBoxLayout()
-
         title_layout = QVBoxLayout()
 
         heading = QLabel("Expense Management")
@@ -331,18 +347,18 @@ class ExpensesPage(QWidget):
             self._create_summary_card(
                 "Total Expenses",
                 self.total_value,
-                "All recorded expenses"
+                "All recorded expenses",
             ),
-            0, 0
+            0, 0,
         )
 
         summary_layout.addWidget(
             self._create_summary_card(
                 "Expense Records",
                 self.records_value,
-                "Loaded expense records"
+                "Loaded expense records",
             ),
-            0, 1
+            0, 1,
         )
 
         main_layout.addLayout(summary_layout)
@@ -356,7 +372,7 @@ class ExpensesPage(QWidget):
         )
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(
-            self.load_expenses
+            self.apply_filters
         )
 
         self.category_filter = QComboBox()
@@ -378,7 +394,6 @@ class ExpensesPage(QWidget):
 
         # Expense table
         self.table = QTableWidget()
-
         self.table.setColumnCount(7)
         self.table.setHorizontalHeaderLabels([
             "ID",
@@ -414,7 +429,7 @@ class ExpensesPage(QWidget):
         )
 
         self.table.doubleClicked.connect(
-            lambda: self.edit_expense()
+            self.edit_expense
         )
 
         main_layout.addWidget(self.table)
@@ -476,15 +491,25 @@ class ExpensesPage(QWidget):
 
     def refresh_data(self):
         try:
-            self.expenses = get_all_expenses(
-                limit=500,
-                offset=0
+            data = self.api_client.get(
+                "/expenses/",
+                params={"limit": 200, "offset": 0},
+            ) or []
+
+            self.expenses = [
+                to_record(item) for item in data
+            ]
+
+            total_data = self.api_client.get(
+                "/expenses/analytics/total"
+            ) or {}
+
+            total = Decimal(
+                str(total_data.get("total_expenses", "0"))
             )
 
-            total = get_total_expenses() or Decimal("0.00")
-
             self.total_value.setText(
-                f"₹ {Decimal(str(total)):,.2f}"
+                f"₹ {total:,.2f}"
             )
 
             self.records_value.setText(
@@ -492,13 +517,13 @@ class ExpensesPage(QWidget):
             )
 
             self._load_categories()
-            self.load_expenses()
+            self.apply_filters()
 
         except Exception as error:
             QMessageBox.critical(
                 self,
                 "Loading Error",
-                f"Could not load expenses:\n{error}"
+                f"Could not load expenses:\n{error}",
             )
 
     # --------------------------------------------------------
@@ -508,11 +533,14 @@ class ExpensesPage(QWidget):
     def _load_categories(self):
         current = self.category_filter.currentText()
 
-        categories = sorted({
-            expense.category
-            for expense in self.expenses
-            if expense.category
-        }, key=str.lower)
+        categories = sorted(
+            {
+                expense.category
+                for expense in self.expenses
+                if expense.category
+            },
+            key=str.lower,
+        )
 
         self.category_filter.blockSignals(True)
         self.category_filter.clear()
@@ -527,105 +555,47 @@ class ExpensesPage(QWidget):
         self.category_filter.blockSignals(False)
 
     # --------------------------------------------------------
-    # LOAD EXPENSES
-    # --------------------------------------------------------
-
-    def load_expenses(self):
-        query = self.search_input.text().strip()
-
-        try:
-            if query:
-                rows = search_expenses(query)
-            else:
-                rows = self.expenses
-
-            self._populate_table(rows)
-
-        except Exception as error:
-            QMessageBox.warning(
-                self,
-                "Search Error",
-                str(error)
-            )
-
-    # --------------------------------------------------------
-    # FILTER
+    # FILTER AND SEARCH
     # --------------------------------------------------------
 
     def apply_filters(self):
-        query = self.search_input.text().strip()
+        query = self.search_input.text().strip().lower()
+        category = self.category_filter.currentText()
 
-        try:
-            if query:
-                rows = search_expenses(query)
-            else:
-                rows = self.expenses
+        rows = self.expenses
 
-            category = self.category_filter.currentText()
+        if query:
+            rows = [
+                expense
+                for expense in rows
+                if query in (expense.title or "").lower()
+                or query in (expense.category or "").lower()
+            ]
 
-            if category != "All Categories":
-                rows = [
-                    expense for expense in rows
-                    if expense.category == category
-                ]
+        if category != "All Categories":
+            rows = [
+                expense
+                for expense in rows
+                if expense.category == category
+            ]
 
-            self._populate_table(rows)
-
-        except Exception as error:
-            QMessageBox.warning(
-                self,
-                "Filter Error",
-                str(error)
-            )
+        self._populate_table(rows)
 
     # --------------------------------------------------------
     # POPULATE TABLE
     # --------------------------------------------------------
 
     def _populate_table(self, expenses):
-        category = self.category_filter.currentText()
+        self.table.setRowCount(len(expenses))
 
-        if category == "All Categories":
-            query = self.search_input.text().strip()
-
-            if query:
-                try:
-                    rows = search_expenses(query)
-                except Exception:
-                    rows = []
-            else:
-                rows = self.expenses
-        else:
-            query = self.search_input.text().strip()
-
-            if query:
-                try:
-                    rows = search_expenses(query)
-                except Exception:
-                    rows = []
-            else:
-                rows = self.expenses
-
-            rows = [
-                expense for expense in rows
-                if expense.category == category
-            ]
-
-        self.table.setRowCount(len(rows))
-
-        for row_index, expense in enumerate(rows):
+        for row_index, expense in enumerate(expenses):
             values = [
                 expense.id,
                 expense.title,
                 expense.category,
                 f"₹ {Decimal(str(expense.amount)):,.2f}",
                 expense.payment_method,
-                (
-                    expense.expense_date.strftime(
-                        "%d %b %Y, %I:%M %p"
-                    )
-                    if expense.expense_date else "-"
-                ),
+                format_expense_date(expense.expense_date),
                 expense.notes or "-",
             ]
 
@@ -640,13 +610,13 @@ class ExpensesPage(QWidget):
                 self.table.setItem(
                     row_index,
                     column,
-                    item
+                    item,
                 )
 
         self.table.resizeRowsToContents()
 
         self.details_label.setText(
-            f"Showing {len(rows)} expense record(s)."
+            f"Showing {len(expenses)} expense record(s)."
         )
 
     # --------------------------------------------------------
@@ -654,7 +624,10 @@ class ExpensesPage(QWidget):
     # --------------------------------------------------------
 
     def add_expense(self):
-        dialog = ExpenseDialog(parent=self)
+        dialog = ExpenseDialog(
+            self.api_client,
+            parent=self,
+        )
 
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.refresh_data()
@@ -662,7 +635,7 @@ class ExpensesPage(QWidget):
             QMessageBox.information(
                 self,
                 "Success",
-                "Expense added successfully."
+                "Expense added successfully.",
             )
 
     # --------------------------------------------------------
@@ -676,7 +649,7 @@ class ExpensesPage(QWidget):
             QMessageBox.information(
                 self,
                 "Select Expense",
-                "Please select an expense to edit."
+                "Please select an expense to edit.",
             )
             return
 
@@ -692,20 +665,21 @@ class ExpensesPage(QWidget):
                 item for item in self.expenses
                 if item.id == expense_id
             ),
-            None
+            None,
         )
 
         if expense is None:
             QMessageBox.warning(
                 self,
                 "Not Found",
-                "Expense record could not be found. Refresh and try again."
+                "Expense record could not be found. Refresh and try again.",
             )
             return
 
         dialog = ExpenseDialog(
+            self.api_client,
             expense=expense,
-            parent=self
+            parent=self,
         )
 
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -714,5 +688,5 @@ class ExpensesPage(QWidget):
             QMessageBox.information(
                 self,
                 "Success",
-                "Expense updated successfully."
+                "Expense updated successfully.",
             )

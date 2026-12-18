@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-
+from database.connection import test_connection
 from backend.api.routes.auth import get_current_admin
 from backend.schemas.auth import AdminResponse
 
@@ -18,6 +18,22 @@ router = APIRouter(
     tags=["Settings"],
 )
 
+@router.get("/database/test")
+def test_database_connection(
+    current_admin: AdminResponse = Depends(get_current_admin),
+):
+    try:
+        test_connection()
+        return {
+            "status": "connected",
+            "message": "Database connection successful.",
+        }
+
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not connect to the database.",
+        )
 
 def handle_service_error(error: ValueError):
     raise HTTPException(

@@ -1,18 +1,15 @@
-from datetime import datetime
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QFormLayout, QComboBox,
     QTextEdit, QPushButton, QHBoxLayout, QMessageBox,
-    QLabel
+    QLabel,
 )
 
-from services.member_service import get_all_members
-from services.attendance_service import check_in_member
-
-
 class AttendanceDialog(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, api_client, parent=None):
         super().__init__(parent)
+
+        self.api_client = api_client
 
         self.setWindowTitle("Member Check-in")
         self.setMinimumWidth(420)
@@ -37,12 +34,13 @@ class AttendanceDialog(QDialog):
         self.member_combo.setMinimumHeight(38)
 
         self.notes_input = QTextEdit()
-        self.notes_input.setPlaceholderText("Optional attendance notes...")
+        self.notes_input.setPlaceholderText(
+            "Optional attendance notes..."
+        )
         self.notes_input.setMaximumHeight(90)
 
         form.addRow("Select Member:", self.member_combo)
         form.addRow("Notes:", self.notes_input)
-
         layout.addLayout(form)
 
         buttons = QHBoxLayout()
@@ -60,30 +58,38 @@ class AttendanceDialog(QDialog):
 
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.save_button)
-
         layout.addLayout(buttons)
 
     def _load_members(self):
         try:
-            members = get_all_members(active_only=True, limit=1000)
+            members = self.api_client.get(
+                "/members/",
+                params={
+                    "active_only": True,
+                    "limit": 200,
+                    "offset": 0,
+                },
+            ) or []
 
             self.member_combo.clear()
 
             for member in members:
                 self.member_combo.addItem(
-                    f"{member.full_name} (ID: {member.id})",
-                    member.id
+                    f"{member['full_name']} (ID: {member['id']})",
+                    member["id"],
                 )
 
             if not members:
-                self.member_combo.addItem("No active members found", None)
+                self.member_combo.addItem(
+                    "No active members found", None
+                )
                 self.save_button.setEnabled(False)
 
         except Exception as error:
             QMessageBox.critical(
                 self,
                 "Loading Error",
-                f"Could not load members:\n{error}"
+                f"Could not load members:\n{error}",
             )
             self.save_button.setEnabled(False)
 
@@ -92,30 +98,35 @@ class AttendanceDialog(QDialog):
 
         if member_id is None:
             QMessageBox.warning(
-                self, "No Member", "Please select an active member."
+                self,
+                "No Member",
+                "Please select an active member.",
             )
             return
 
         notes = self.notes_input.toPlainText().strip()
 
         try:
-            attendance = check_in_member(
-                member_id=member_id,
-                notes=notes or None
+            attendance = self.api_client.post(
+                "/attendance/check-in",
+                json={
+                    "member_id": member_id,
+                    "notes": notes or None,
+                },
             )
 
             QMessageBox.information(
                 self,
                 "Check-in Successful",
-                f"Member checked in successfully.\n"
-                f"Attendance ID: {attendance.id}"
+                "Member checked in successfully.\n"
+                f"Attendance ID: {attendance['id']}",
             )
 
             self.accept()
 
-        except (ValueError, Exception) as error:
+        except Exception as error:
             QMessageBox.warning(
                 self,
                 "Check-in Failed",
-                str(error)
+                str(error),
             )

@@ -1,3 +1,5 @@
+from decimal import Decimal
+from types import SimpleNamespace
 
 from PySide6.QtWidgets import (
     QWidget,
@@ -15,23 +17,16 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from services.trainer_service import (
-    create_trainer,
-    get_trainer_by_id,
-    get_all_trainers,
-    search_trainers,
-    update_trainer,
-    deactivate_trainer,
-)
-
 from ui.dialogs.trainer_dialog import TrainerDialog
 
 
 class TrainersPage(QWidget):
-    def __init__(self):
+    def __init__(self, api_client):
         super().__init__()
 
+        self.api_client = api_client
         self.trainers = []
+
         self.setup_ui()
         self.load_trainers()
 
@@ -57,9 +52,7 @@ class TrainersPage(QWidget):
         self.search_input.setPlaceholderText(
             "Search name, phone, email or specialization..."
         )
-        self.search_input.textChanged.connect(
-            self.load_trainers
-        )
+        self.search_input.textChanged.connect(self.load_trainers)
 
         self.filter_combo = QComboBox()
         self.filter_combo.addItem("Active Trainers", True)
@@ -133,35 +126,43 @@ class TrainersPage(QWidget):
             active_only = self.filter_combo.currentData()
 
             if search_text:
-                trainers = search_trainers(
-                    search_text,
-                    active_only=active_only
+                trainers = self.api_client.get(
+                    "/trainers/search",
+                    params={
+                        "q": search_text,
+                        "active_only": active_only,
+                    },
                 )
             else:
-                trainers = get_all_trainers(
-                    active_only=active_only,
-                    limit=500,
-                    offset=0
+                trainers = self.api_client.get(
+                    "/trainers/",
+                    params={
+                        "active_only": active_only,
+                        "limit": 200,
+                        "offset": 0,
+                    },
                 )
 
-            self.trainers = trainers
-            self.table.setRowCount(len(trainers))
+            self.trainers = trainers or []
+            self.table.setRowCount(len(self.trainers))
 
-            for row, trainer in enumerate(trainers):
+            for row, trainer in enumerate(self.trainers):
+                salary_value = trainer.get("salary")
+
                 salary = (
-                    f"₹{trainer.salary:,.2f}"
-                    if trainer.salary is not None
+                    f"₹{Decimal(str(salary_value)):,.2f}"
+                    if salary_value is not None
                     else "-"
                 )
 
                 values = [
-                    trainer.id,
-                    trainer.full_name,
-                    trainer.phone,
-                    trainer.email or "-",
-                    trainer.specialization or "-",
+                    trainer["id"],
+                    trainer["full_name"],
+                    trainer["phone"],
+                    trainer.get("email") or "-",
+                    trainer.get("specialization") or "-",
                     salary,
-                    "Active" if trainer.is_active else "Inactive",
+                    "Active" if trainer["is_active"] else "Inactive",
                 ]
 
                 for column, value in enumerate(values):
@@ -175,14 +176,14 @@ class TrainersPage(QWidget):
                     self.table.setItem(row, column, item)
 
             self.count_label.setText(
-                f"Showing {len(trainers)} trainer(s)"
+                f"Showing {len(self.trainers)} trainer(s)"
             )
 
         except Exception as error:
             QMessageBox.critical(
                 self,
-                "Database Error",
-                str(error)
+                "API Error",
+                str(error),
             )
 
     def get_selected_id(self):
@@ -194,6 +195,15 @@ class TrainersPage(QWidget):
         row = rows[0].row()
         return int(self.table.item(row, 0).text())
 
+    @staticmethod
+    def prepare_payload(data):
+        payload = data.copy()
+
+        if payload.get("salary") is not None:
+            payload["salary"] = str(payload["salary"])
+
+        return payload
+
     def add_trainer(self):
         dialog = TrainerDialog(self)
 
@@ -201,12 +211,17 @@ class TrainersPage(QWidget):
             return
 
         try:
-            trainer = create_trainer(**dialog.get_data())
+            payload = self.prepare_payload(dialog.get_data())
+
+            trainer = self.api_client.post(
+                "/trainers/",
+                json=payload,
+            )
 
             QMessageBox.information(
                 self,
                 "Success",
-                f"{trainer.full_name} created successfully."
+                f"{trainer['full_name']} created successfully.",
             )
 
             self.search_input.clear()
@@ -217,7 +232,7 @@ class TrainersPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Error",
-                str(error)
+                str(error),
             )
 
     def edit_trainer(self):
@@ -227,30 +242,37 @@ class TrainersPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Selection Required",
-                "Please select a trainer."
+                "Please select a trainer.",
             )
             return
 
         try:
-            trainer = get_trainer_by_id(trainer_id)
+            trainer_data = self.api_client.get(
+                f"/trainers/{trainer_id}"
+            )
 
-            if trainer is None:
+            if trainer_data is None:
                 raise ValueError("Trainer not found.")
+
+            # TrainerDialog expects object attributes.
+            trainer = SimpleNamespace(**trainer_data)
 
             dialog = TrainerDialog(self, trainer)
 
             if dialog.exec() != TrainerDialog.DialogCode.Accepted:
                 return
 
-            updated = update_trainer(
-                trainer_id,
-                **dialog.get_data()
+            payload = self.prepare_payload(dialog.get_data())
+
+            updated = self.api_client.patch(
+                f"/trainers/{trainer_id}",
+                json=payload,
             )
 
             QMessageBox.information(
                 self,
                 "Success",
-                f"{updated.full_name} updated successfully."
+                f"{updated['full_name']} updated successfully.",
             )
 
             self.load_trainers()
@@ -259,7 +281,7 @@ class TrainersPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Error",
-                str(error)
+                str(error),
             )
 
     def deactivate_selected_trainer(self):
@@ -269,7 +291,7 @@ class TrainersPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Selection Required",
-                "Please select a trainer."
+                "Please select a trainer.",
             )
             return
 
@@ -279,19 +301,21 @@ class TrainersPage(QWidget):
             "Are you sure you want to deactivate this trainer?",
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            QMessageBox.StandardButton.No,
         )
 
         if answer != QMessageBox.StandardButton.Yes:
             return
 
         try:
-            trainer = deactivate_trainer(trainer_id)
+            trainer = self.api_client.post(
+                f"/trainers/{trainer_id}/deactivate"
+            )
 
             QMessageBox.information(
                 self,
                 "Success",
-                f"{trainer.full_name} deactivated."
+                f"{trainer['full_name']} deactivated.",
             )
 
             self.load_trainers()
@@ -300,5 +324,5 @@ class TrainersPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Error",
-                str(error)
+                str(error),
             )
