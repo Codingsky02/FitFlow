@@ -14,7 +14,7 @@ DB_URL = os.getenv("DB_URL")
 
 API_BASE_URL = os.getenv(
     "FITFLOW_API_BASE_URL",
-    "http://127.0.0.1:8000/api/v1"
+    "https://fitflow-api-jt0z.onrender.com/api/v1"
 ).rstrip("/")
 
-API_TIMEOUT = 30.0
+API_TIMEOUT = 60.0

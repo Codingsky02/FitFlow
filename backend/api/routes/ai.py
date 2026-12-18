@@ -1,9 +1,13 @@
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.api.routes.auth import get_current_admin
 from backend.schemas.auth import AdminResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/ai",
@@ -38,8 +42,6 @@ def copilot_endpoint(
         )
 
     try:
-        # Import lazily so a missing Gemini key does not
-        # prevent the rest of the backend from starting.
         from ai.copilot_service import ask_fitflow
 
         response = ask_fitflow(
@@ -56,6 +58,7 @@ def copilot_endpoint(
         )
 
     except Exception:
+        logger.exception("FitFlow AI Copilot failed")
         raise HTTPException(
             status_code=502,
             detail="FitFlow AI could not process this request.",
